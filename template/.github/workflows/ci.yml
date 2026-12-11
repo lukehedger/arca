@@ -42,7 +42,7 @@ jobs:
         run: bun lint
 
       - name: Format
-        run: bunx oxfmt --check
+        run: bun fmt --check
 
       - name: Type check
         run: bun types
