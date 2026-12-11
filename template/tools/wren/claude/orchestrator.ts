@@ -118,7 +118,7 @@ const TOOLS: readonly ToolSpec[] = [
   {
     name: 'build_run',
     description:
-      'Starts a wren session for every arca build step whose dependencies are complete.',
+      'Starts a wren session for every arca build step whose dependencies and interviews are complete.',
     inputSchema: { type: 'object', properties: {} },
   },
 ];

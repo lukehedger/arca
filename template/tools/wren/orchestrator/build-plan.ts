@@ -19,6 +19,8 @@ export type StepDefinition = {
   readonly requiredFor: readonly ProjectKind[];
   /** The steps whose pull requests must merge first, because each session starts from origin/main. */
   readonly dependsOn: (kind: ProjectKind) => readonly StepId[];
+  /** The interviews whose outputs this step reads. */
+  readonly interviews: (kind: ProjectKind) => readonly InterviewId[];
 };
 
 export const STEPS: Readonly<Record<StepId, StepDefinition>> = {
@@ -26,6 +28,7 @@ export const STEPS: Readonly<Record<StepId, StepDefinition>> = {
     title: 'Build core',
     requiredFor: ['greenfield', 'migration'],
     dependsOn: () => [],
+    interviews: () => ['domain', 'architecture'],
   },
   // A migration's shell routes traffic, so the behaviours it must keep are pinned first.
   shell: {
@@ -33,22 +36,29 @@ export const STEPS: Readonly<Record<StepId, StepDefinition>> = {
     requiredFor: ['greenfield', 'migration'],
     dependsOn: (kind) =>
       kind === 'migration' ? ['core', 'prepare-migration'] : ['core'],
+    interviews: (kind) =>
+      kind === 'migration'
+        ? ['domain', 'architecture', 'migration']
+        : ['domain', 'architecture'],
   },
   infra: {
     title: 'Build infra',
     requiredFor: ['greenfield', 'migration'],
     dependsOn: () => ['shell'],
+    interviews: () => ['architecture'],
   },
   // A deployment pipeline deploys the stack, so it waits for the stack.
   pipelines: {
     title: 'Build pipelines',
     requiredFor: ['greenfield', 'migration'],
     dependsOn: () => ['infra'],
+    interviews: () => ['sdlc'],
   },
   'prepare-migration': {
     title: 'Prepare migration',
     requiredFor: ['migration'],
     dependsOn: () => [],
+    interviews: () => ['migration'],
   },
 };
 
@@ -78,30 +88,58 @@ export const planFor = (kind: ProjectKind): readonly StepId[] =>
 export const requiredInterviews = (kind: ProjectKind): readonly InterviewId[] =>
   INTERVIEW_IDS.filter((id) => isRequired(INTERVIEWS[id], kind));
 
-/** Refuses the build until every interview the project needs is complete. */
-export const buildGate = (
+/** Refuses a step until every interview it reads is complete and current. */
+export const stepGate = (
+  id: StepId,
   interviews: Readonly<Record<InterviewId, InterviewRecord>>,
   kind: ProjectKind,
-): Outcome<readonly StepId[]> => {
-  const waiting = requiredInterviews(kind).filter(
-    (id) => interviews[id].status !== 'complete',
+): Outcome<StepId> => {
+  const needed = STEPS[id].interviews(kind);
+  const waiting = needed.filter(
+    (interview) => interviews[interview].status !== 'complete',
   );
   if (waiting.length > 0) {
     return {
       outcome: 'refused',
-      reason: `The build starts once every interview is complete. Still to complete: ${waiting.join(', ')}.`,
+      reason: `The ${id} step waits for ${waiting.join(', ')}.`,
     };
   }
-  const stale = requiredInterviews(kind).flatMap(
-    (id) => staleScript(INTERVIEWS[id], interviews[id]) ?? [],
+  const stale = needed.flatMap(
+    (interview) =>
+      staleScript(INTERVIEWS[interview], interviews[interview]) ?? [],
   );
   if (stale.length > 0) return { outcome: 'refused', reason: stale.join(' ') };
-  return { outcome: 'applied', value: planFor(kind) };
+  return { outcome: 'applied', value: id };
 };
 
-/** The pending steps whose dependencies are all complete. */
+const startingSteps = (kind: ProjectKind): readonly StepId[] =>
+  planFor(kind).filter((id) => STEPS[id].dependsOn(kind).length === 0);
+
+/** Refuses the build until at least one starting step has every interview it needs complete. */
+export const buildGate = (
+  interviews: Readonly<Record<InterviewId, InterviewRecord>>,
+  kind: ProjectKind,
+): Outcome<readonly StepId[]> => {
+  const outcomes = startingSteps(kind).map((id) =>
+    stepGate(id, interviews, kind),
+  );
+  const ready = outcomes.flatMap((outcome) =>
+    outcome.outcome === 'applied' ? [outcome.value] : [],
+  );
+  if (ready.length > 0) return { outcome: 'applied', value: ready };
+  const reasons = outcomes.flatMap((outcome) =>
+    outcome.outcome === 'refused' ? [outcome.reason] : [],
+  );
+  return {
+    outcome: 'refused',
+    reason: `No build step can start yet. ${reasons.join(' ')}`,
+  };
+};
+
+/** The pending steps whose step dependencies and required interviews are all complete. */
 export const runnableSteps = (
   steps: readonly StepRecord[],
+  interviews: Readonly<Record<InterviewId, InterviewRecord>>,
   kind: ProjectKind,
 ): readonly StepRecord[] => {
   const complete = new Set(
@@ -112,7 +150,8 @@ export const runnableSteps = (
       step.status === 'pending' &&
       STEPS[step.id]
         .dependsOn(kind)
-        .every((dependency) => complete.has(dependency)),
+        .every((dependency) => complete.has(dependency)) &&
+      stepGate(step.id, interviews, kind).outcome === 'applied',
   );
 };
 

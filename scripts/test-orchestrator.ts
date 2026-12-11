@@ -15,8 +15,10 @@ export type Harness = {
 const NEXT_QUESTION = /Next question \(architecture\/(?<question>[a-z-]+)\)/u;
 
 const REQUIRED: Readonly<Record<ProjectKind, string>> = {
-  greenfield: 'Still to complete: domain, architecture, ticketing, sdlc.',
-  migration: 'Still to complete: domain, architecture, ticketing, sdlc, migration.',
+  greenfield:
+    'No build step can start yet. The core step waits for domain, architecture.',
+  migration:
+    'No build step can start yet. The core step waits for domain, architecture. The prepare-migration step waits for migration.',
 };
 
 export const exerciseOrchestrator = async (

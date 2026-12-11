@@ -91,5 +91,5 @@ export const ticketOffer = (started: string): string =>
     started,
     'Ask the user whether to track each build step as a ticket. If they agree, create one ticket per step with the tickets skill and the ticket template it holds.',
     `Record each ticket with ${TOOLS.ticket}, so the session for its step references it.`,
-    `Then call ${TOOLS.run} to start the steps whose dependencies are complete. If the user declines the tickets, call ${TOOLS.run} straight away.`,
+    `Then call ${TOOLS.run} to start the steps whose dependencies and interviews are complete. If the user declines the tickets, call ${TOOLS.run} straight away.`,
   ].join('\n\n');

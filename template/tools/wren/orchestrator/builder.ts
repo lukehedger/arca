@@ -45,7 +45,7 @@ const GOALS: Readonly<Record<StepId, (kind: ProjectKind) => string>> = {
 
 export const BUILDER_DUTIES = [
   'You are a wren session that runs one step of the build plan. Claude Code started you in your own worktree from origin/main.',
-  'Read CLAUDE.md, ARCHITECTURE.md, DOMAIN.md, CONTRIBUTING.md and AGENTS.md before you change anything. Stay inside your step.',
+  'Read CLAUDE.md, ARCHITECTURE.md and DOMAIN.md before you change anything, plus CONTRIBUTING.md and AGENTS.md once they exist. Stay inside your step.',
   'Run bun install, then bun verify, and fix what it reports. Commit on the worktree branch, push it and open a pull request with auto-merge enabled, as .claude/commands/ship.md describes.',
   `Then call ${TOOLS.report} with your step, the outcome "shipped", the pull request URL and a summary of two sentences or fewer.`,
   `If you cannot finish, call ${TOOLS.report} with the outcome "blocked" and the reason. Never end without a report.`,

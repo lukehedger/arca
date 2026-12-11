@@ -1,12 +1,14 @@
 // The progress the Claude Code mod shows: one line above the prompt and a pane of detail.
-import { buildGate, type StepRecord, STEPS } from './build-plan.ts';
-import { type InterviewRecord, isRequired, progressOf } from './interview.ts';
-import { INTERVIEWS } from './interviews/index.ts';
 import {
-  INTERVIEW_IDS,
-  type InterviewId,
-  type ProjectKind,
-} from './vocabulary.ts';
+  buildGate,
+  requiredInterviews,
+  type StepRecord,
+  STEPS,
+  stepGate,
+} from './build-plan.ts';
+import { type InterviewRecord, progressOf } from './interview.ts';
+import { INTERVIEWS } from './interviews/index.ts';
+import type { InterviewId, ProjectKind } from './vocabulary.ts';
 
 export type Snapshot = {
   readonly kind: ProjectKind;
@@ -53,7 +55,7 @@ const stepCell = (step: StepRecord): string => {
 };
 
 const requiredOf = (snapshot: Snapshot): readonly InterviewId[] =>
-  INTERVIEW_IDS.filter((id) => isRequired(INTERVIEWS[id], snapshot.kind));
+  requiredInterviews(snapshot.kind);
 
 const bandOf = (snapshot: Snapshot): string => {
   if (snapshot.isBuildStarted) {
@@ -86,25 +88,33 @@ const interviewTable = (snapshot: Snapshot): string[] => [
   }),
 ];
 
-const stepDetail = (step: StepRecord): string => {
+const stepDetail = (step: StepRecord, snapshot: Snapshot): string => {
   if (step.status === 'review' || step.status === 'complete')
     return step.pullRequest;
   if (step.status === 'failed') return step.reason;
+  if (step.status === 'pending') {
+    const gate = stepGate(step.id, snapshot.interviews, snapshot.kind);
+    return gate.outcome === 'refused' ? gate.reason : '';
+  }
   return '';
 };
 
 const stepTable = (snapshot: Snapshot): string[] => [
-  '| Step | Depends on | Status | Ticket | Detail |',
-  '| --- | --- | --- | --- | --- |',
+  '| Step | Depends on | Interviews | Status | Ticket | Detail |',
+  '| --- | --- | --- | --- | --- | --- |',
   ...snapshot.steps.map((step) => {
     const dependencies = STEPS[step.id].dependsOn(snapshot.kind);
     const dependsOn = dependencies.length === 0 ? '-' : dependencies.join(', ');
-    return `| ${STEPS[step.id].title} | ${dependsOn} | ${stepCell(step)} | ${step.ticket ?? '-'} | ${stepDetail(step)} |`;
+    const needed = STEPS[step.id].interviews(snapshot.kind).join(', ');
+    return `| ${STEPS[step.id].title} | ${dependsOn} | ${needed} | ${stepCell(step)} | ${step.ticket ?? '-'} | ${stepDetail(step, snapshot)} |`;
   }),
 ];
 
 const paneOf = (snapshot: Snapshot): string => {
   const gate = buildGate(snapshot.interviews, snapshot.kind);
+  const remaining = requiredOf(snapshot).filter(
+    (id) => snapshot.interviews[id].status !== 'complete',
+  );
   const build = snapshot.isBuildStarted
     ? [
         '## Build plan',
@@ -117,7 +127,9 @@ const paneOf = (snapshot: Snapshot): string => {
         '## Build',
         gate.outcome === 'refused'
           ? gate.reason
-          : 'Every interview is complete. Run `/build start`.',
+          : remaining.length === 0
+            ? 'Every interview is complete. Run `/build start`.'
+            : `Ready to start: ${gate.value.join(', ')}. Run \`/build start\`.`,
       ];
   return [
     `## Interviews (${snapshot.kind})`,

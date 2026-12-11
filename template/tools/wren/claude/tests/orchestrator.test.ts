@@ -162,9 +162,9 @@ describe('the orchestrator mod', () => {
     expect(calls).toContain('interview start domain');
   });
 
-  test('refuses the build while an interview is incomplete and spawns nothing', async ($, on) => {
+  test('refuses the build while a starting step waits for its interviews and spawns nothing', async ($, on) => {
     const gate =
-      'The build starts once every interview is complete. Still to complete: architecture, ticketing, sdlc.';
+      'No build step can start yet. The core step waits for architecture.';
     const spawned: string[] = [];
     on('agent.spawn', (_$, e) => {
       spawned.push(e.prompt);

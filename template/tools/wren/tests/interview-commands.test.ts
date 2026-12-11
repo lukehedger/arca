@@ -120,7 +120,7 @@ describe('completing an interview', () => {
     expect(fakes.store.readInterview('sdlc').status).toBe('in-progress');
   });
 
-  test('records the outputs and names the interviews still to complete', async () => {
+  test('records the outputs and names the interviews a starting step waits for', async () => {
     const fakes = createFakes('greenfield');
     fakes.store.writeInterview(answeredRecord('sdlc', 'greenfield'));
     writeOutputs(fakes, 'sdlc');
@@ -129,12 +129,40 @@ describe('completing an interview', () => {
 
     expect(result.exitCode).toBe(0);
     expect(result.text).toContain(
-      'Still to complete: domain, architecture, ticketing.',
+      'No build step can start yet. The core step waits for domain, architecture.',
     );
     expect(fakes.store.readInterview('sdlc').status).toBe('complete');
     expect(
       fakes.store.readOutputs('sdlc').map((output) => output.path),
     ).toEqual(['AGENTS.md', 'CONTRIBUTING.md']);
+  });
+
+  test('reports that core is ready once domain and architecture complete', async () => {
+    const fakes = completableArchitecture();
+    fakes.store.writeInterview(
+      answeredRecord('domain', 'greenfield', 'complete'),
+    );
+
+    const result = await finishInterview(fakes, 'architecture', '/work');
+
+    expect(result.exitCode).toBe(0);
+    expect(result.text).toContain(
+      'Ready to start: core. Run /build start once the outputs are on origin/main. Still to complete: ticketing, sdlc.',
+    );
+  });
+
+  test('points at /build when an interview completes after the build has started', async () => {
+    const fakes = createFakes('greenfield');
+    fakes.store.startBuild(['core', 'shell', 'infra', 'pipelines']);
+    fakes.store.writeInterview(answeredRecord('sdlc', 'greenfield'));
+    writeOutputs(fakes, 'sdlc');
+
+    const result = await finishInterview(fakes, 'sdlc', '/work');
+
+    expect(result.exitCode).toBe(0);
+    expect(result.text).toContain(
+      'Run /build once the outputs are on origin/main to continue the build.',
+    );
   });
 
   test('refuses to complete from the primary checkout and changes nothing there', async () => {

@@ -36,15 +36,15 @@ A greenfield project skips the `migration` interview. An interview completes onl
 
 ## build
 
-`/build start` refuses until every interview is complete and its outputs are on `origin/main`. On `origin/main`, each output must hold no placeholder and must differ from the version its interview replaced, and no state-mode block may remain. `/build start` then offers one ticket per build step through the tickets skill. No step starts until the offer is answered. It runs each step as a wren session in its own worktree from `origin/main`:
+Each build step waits only for the interviews it reads. `/build start` refuses until at least one starting step (`core` or `prepare-migration`) has its required interviews complete and merged on `origin/main`. On `origin/main`, each required output must hold no placeholder and must differ from the version its interview replaced. Steps that require `architecture` also require no state-mode block to remain on `origin/main`. When `ticketing` is complete, `/build start` offers one ticket per build step through the tickets skill. No step starts until the offer is answered. It runs each step as a wren session in its own worktree from `origin/main`:
 
-1. **Build core** from `DOMAIN.md`.
-2. **Build shell**: the handlers, the gate bindings and the store, plus the routing config for a migration.
-3. **Build infra**: the stack and its constructs.
-4. **Build pipelines** from `CONTRIBUTING.md`, including dependency updates.
-5. **Prepare migration**, for a migration only: a behaviour catalogue that gives each observable behaviour of the previous implementation its inputs, outputs, side effects and the parity test that pins it. It adds a characterisation test for each one.
+1. **Build core** from `DOMAIN.md` (requires `domain` and `architecture`).
+2. **Build shell**: the handlers, the gate bindings and the store, plus the routing config for a migration (requires `domain` and `architecture`, plus `migration` for a migration).
+3. **Build infra**: the stack and its constructs (requires `architecture`).
+4. **Build pipelines** from `CONTRIBUTING.md`, including dependency updates (requires `sdlc`).
+5. **Prepare migration**, for a migration only: a behaviour catalogue that gives each observable behaviour of the previous implementation its inputs, outputs, side effects and the parity test that pins it. It adds a characterisation test for each one (requires `migration`).
 
-Each session verifies its work, opens a pull request with auto-merge and reports back to the orchestrator. A step starts once the pull requests of its dependencies merge: shell after core, infra after shell and pipelines after infra. A migration's shell also waits for the behaviour catalogue. A step whose session stops without a report fails. `/build retry <step>` runs it again.
+Each session verifies its work, opens a pull request with auto-merge and reports back to the orchestrator. A step starts once its required interviews are merged on `origin/main` and the pull requests of its dependencies merge: shell after core, infra after shell and pipelines after infra. A migration's shell also waits for the behaviour catalogue. A step whose session stops without a report fails. `/build retry <step>` runs it again.
 
 ## architecture
 

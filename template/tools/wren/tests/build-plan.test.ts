@@ -9,6 +9,7 @@ import {
   shipStep,
   type StepRecord,
   startStep,
+  stepGate,
 } from '../orchestrator/build-plan.ts';
 import type { InterviewRecord, Outcome } from '../orchestrator/interview.ts';
 import {
@@ -72,44 +73,94 @@ const complete = (id: StepId): StepRecord => ({
 const runnableIds = (
   steps: readonly StepRecord[],
   kind: ProjectKind,
-): readonly StepId[] => runnableSteps(steps, kind).map((step) => step.id);
+  incomplete: readonly InterviewId[] = [],
+): readonly StepId[] =>
+  runnableSteps(steps, interviews(kind, incomplete), kind).map(
+    (step) => step.id,
+  );
 
 describe('the build gate', () => {
-  test('refuses until every required interview is complete', () => {
+  test('refuses until a starting step has its required interviews complete', () => {
     expect(
       buildGate(interviews('greenfield', ['domain', 'sdlc']), 'greenfield'),
     ).toEqual({
       outcome: 'refused',
-      reason:
-        'The build starts once every interview is complete. Still to complete: domain, sdlc.',
+      reason: 'No build step can start yet. The core step waits for domain.',
+    });
+  });
+
+  test('lets core start without ticketing or sdlc', () => {
+    expect(
+      buildGate(interviews('greenfield', ['ticketing', 'sdlc']), 'greenfield'),
+    ).toEqual({
+      outcome: 'applied',
+      value: ['core'],
     });
   });
 
   test('refuses an interview completed against an older script', () => {
-    const complete = interviews('greenfield');
-    const stale = { ...complete.sdlc, scriptVersion: 0 };
+    const allComplete = interviews('greenfield');
+    const staleArchitecture = { ...allComplete.architecture, scriptVersion: 0 };
+    const staleSdlc = { ...allComplete.sdlc, scriptVersion: 0 };
 
-    expect(buildGate({ ...complete, sdlc: stale }, 'greenfield')).toMatchObject(
-      {
-        outcome: 'refused',
-        reason: expect.stringContaining('Redo the interview.'),
-      },
-    );
+    expect(
+      buildGate(
+        { ...allComplete, architecture: staleArchitecture },
+        'greenfield',
+      ),
+    ).toMatchObject({
+      outcome: 'refused',
+      reason: expect.stringContaining('Redo the interview.'),
+    });
+    expect(
+      stepGate('pipelines', { ...allComplete, sdlc: staleSdlc }, 'greenfield'),
+    ).toMatchObject({
+      outcome: 'refused',
+      reason: expect.stringContaining('Redo the interview.'),
+    });
   });
 
   test('needs no migration interview for a greenfield project', () => {
     expect(
-      buildGate(interviews('greenfield', ['migration']), 'greenfield').outcome,
-    ).toBe('applied');
+      buildGate(interviews('greenfield', ['migration']), 'greenfield'),
+    ).toEqual({
+      outcome: 'applied',
+      value: ['core'],
+    });
   });
 
-  test('needs the migration interview for a migration', () => {
+  test('lets either core or prepare-migration start a migration once its own interviews complete', () => {
     expect(
-      buildGate(interviews('migration', ['migration']), 'migration').outcome,
-    ).toBe('refused');
+      buildGate(
+        interviews('migration', ['domain', 'architecture', 'migration']),
+        'migration',
+      ),
+    ).toEqual({
+      outcome: 'refused',
+      reason:
+        'No build step can start yet. The core step waits for domain, architecture. The prepare-migration step waits for migration.',
+    });
+    expect(
+      buildGate(
+        interviews('migration', ['domain', 'architecture', 'ticketing', 'sdlc']),
+        'migration',
+      ),
+    ).toEqual({
+      outcome: 'applied',
+      value: ['prepare-migration'],
+    });
+    expect(
+      buildGate(
+        interviews('migration', ['migration', 'ticketing', 'sdlc']),
+        'migration',
+      ),
+    ).toEqual({
+      outcome: 'applied',
+      value: ['core'],
+    });
     expect(buildGate(interviews('migration'), 'migration')).toEqual({
       outcome: 'applied',
-      value: ['core', 'shell', 'infra', 'pipelines', 'prepare-migration'],
+      value: ['core', 'prepare-migration'],
     });
   });
 
@@ -119,15 +170,20 @@ describe('the build gate', () => {
 });
 
 describe('the step order', () => {
-  test('runs core first, then shell, infra and pipelines in a greenfield project', () => {
+  test('runs core, shell and infra without ticketing or sdlc and holds pipelines for sdlc', () => {
     const steps = planFor('greenfield').map(pending);
-    const order = ['core', 'shell', 'infra', 'pipelines'] as const;
-    const reached = order.reduce<readonly StepRecord[]>((current, id) => {
-      expect(runnableIds(current, 'greenfield')).toEqual([id]);
+    const withoutSdlc = ['ticketing', 'sdlc'] as const;
+    const afterInfra = (['core', 'shell', 'infra'] as const).reduce<
+      readonly StepRecord[]
+    >((current, id) => {
+      expect(runnableIds(current, 'greenfield', withoutSdlc)).toEqual([id]);
       return current.map((step) => (step.id === id ? complete(id) : step));
     }, steps);
 
-    expect(runnableIds(reached, 'greenfield')).toEqual([]);
+    expect(runnableIds(afterInfra, 'greenfield', withoutSdlc)).toEqual([]);
+    expect(runnableIds(afterInfra, 'greenfield', ['ticketing'])).toEqual([
+      'pipelines',
+    ]);
   });
 
   test('prepares a migration beside the core and builds the shell after both', () => {
@@ -143,6 +199,10 @@ describe('the step order', () => {
       'core',
       'prepare-migration',
     ]);
+    expect(runnableIds(steps, 'migration', ['migration'])).toEqual(['core']);
+    expect(runnableIds(steps, 'migration', ['domain', 'architecture'])).toEqual(
+      ['prepare-migration'],
+    );
     expect(runnableIds(coreDone, 'migration')).toEqual(['prepare-migration']);
     expect(runnableIds(bothDone, 'migration')).toEqual(['shell']);
   });

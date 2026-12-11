@@ -7,7 +7,7 @@ import {
   outputsText,
   questionText,
 } from './brief.ts';
-import { buildGate } from './build-plan.ts';
+import { buildGate, requiredInterviews } from './build-plan.ts';
 import {
   answerQuestion,
   completeInterview,
@@ -320,14 +320,24 @@ export const finishInterview = async (
     kind: 'completed',
     detail: outputs.map((output) => output.path).join(', '),
   });
-  const gate = buildGate(readInterviews(deps.store), deps.kind);
+  const interviews = readInterviews(deps.store);
+  const gate = buildGate(interviews, deps.kind);
+  const remaining = requiredInterviews(deps.kind).filter(
+    (interview) => interviews[interview].status !== 'complete',
+  );
+  const next =
+    deps.store.readBuildStart() !== undefined
+      ? 'Run /build once the outputs are on origin/main to continue the build.'
+      : gate.outcome === 'refused'
+        ? gate.reason
+        : remaining.length === 0
+          ? 'Every interview is complete. Run /build start once the outputs are on origin/main.'
+          : `Ready to start: ${gate.value.join(', ')}. Run /build start once the outputs are on origin/main. Still to complete: ${remaining.join(', ')}.`;
   return ok(
     [
       `Completed the ${id} interview. Outputs: ${outputs.map((output) => output.path).join(', ')}.${note}`,
       'Ship the outputs: commit them, push the branch and open a pull request. Every build session starts from origin/main, so it reads them only once they merge.',
-      gate.outcome === 'applied'
-        ? 'Every interview is complete. Run /build start once the outputs are on origin/main.'
-        : gate.reason,
+      next,
     ].join('\n\n'),
   );
 };

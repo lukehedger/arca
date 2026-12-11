@@ -5,7 +5,6 @@ import {
   failStep,
   mergeStep,
   planFor,
-  requiredInterviews,
   retryStep,
   runnableSteps,
   shipStep,
@@ -115,12 +114,18 @@ const outputProblems = async (
   return problems.flat();
 };
 
-/** What keeps origin/main from holding every interview's outputs and only the chosen state mode's code. */
-const mainProblems = async (deps: BuildDeps): Promise<readonly string[]> => {
+/** What keeps origin/main from holding the outputs and resolved state mode one step reads. */
+const stepMainProblems = async (
+  deps: BuildDeps,
+  id: StepId,
+): Promise<readonly string[]> => {
+  const needed = STEPS[id].interviews(deps.kind);
   const outputs = await Promise.all(
-    requiredInterviews(deps.kind).map((id) => outputProblems(deps, id)),
+    needed.map((interview) => outputProblems(deps, interview)),
   );
-  const blocks = await deps.stateBlocksOnMain();
+  const blocks = needed.includes('architecture')
+    ? await deps.stateBlocksOnMain()
+    : [];
   return [
     ...outputs.flat(),
     ...(blocks.length === 0
@@ -128,6 +133,14 @@ const mainProblems = async (deps: BuildDeps): Promise<readonly string[]> => {
       : [`${blocks.join(', ')} still hold state-mode blocks.`]),
   ];
 };
+
+const unmergedRefusal = (problems: readonly string[]): Result =>
+  refusal(
+    [
+      'Each build session starts from origin/main, which is not ready. Merge the interview outputs first.',
+      ...[...new Set(problems)].map((problem) => `- ${problem}`),
+    ].join('\n'),
+  );
 
 /** Sessions spawn once the ticket offer is answered, or straight away when there is no offer to answer. */
 const startedBuild = (deps: BuildDeps, message: string): Result => {
@@ -138,7 +151,7 @@ const startedBuild = (deps: BuildDeps, message: string): Result => {
   return json({ message, offerTickets });
 };
 
-/** Starts the plan once every interview is complete and its outputs are on origin/main. */
+/** Starts the plan once at least one starting step's interviews are complete and their outputs are on origin/main. */
 export const startBuild = async (deps: BuildDeps): Promise<Result> => {
   if (deps.store.readBuildStart() !== undefined)
     return startedBuild(deps, 'The build has already started.');
@@ -148,14 +161,14 @@ export const startBuild = async (deps: BuildDeps): Promise<Result> => {
     return refusal(
       'The build starts from origin/main, and fetching it failed.',
     );
-  const problems = await mainProblems(deps);
-  if (problems.length > 0) {
-    return refusal(
-      [
-        'Each build session starts from origin/main, which is not ready. Merge the interview outputs first.',
-        ...problems.map((problem) => `- ${problem}`),
-      ].join('\n'),
-    );
+  const checked = await Promise.all(
+    gate.value.map(async (id) => ({
+      id,
+      problems: await stepMainProblems(deps, id),
+    })),
+  );
+  if (checked.every((entry) => entry.problems.length > 0)) {
+    return unmergedRefusal(checked.flatMap((entry) => entry.problems));
   }
   deps.store.startBuild(planFor(deps.kind));
   deps.store.log({
@@ -181,16 +194,36 @@ export const runBuild = (store: Store): Result => {
 };
 
 /** The steps the mod may spawn now, with the prompt for each session. */
-export const listRunnable = (
-  deps: Pick<BuildDeps, 'store' | 'kind'>,
-): Result => {
+export const listRunnable = async (deps: BuildDeps): Promise<Result> => {
   if (deps.store.readBuildStart() === undefined) return json([]);
   if (!deps.store.isBuildArmed())
     return refusal(
       'The build waits for the answer to the ticket offer. Run /build start to see it again.',
     );
+  const candidates = runnableSteps(
+    deps.store.readSteps(),
+    readInterviews(deps.store),
+    deps.kind,
+  );
+  if (candidates.length === 0) return json([]);
+  if (!(await deps.fetchMain()))
+    return refusal(
+      'Each build session starts from origin/main, and fetching it failed.',
+    );
+  const checked = await Promise.all(
+    candidates.map(async (step) => ({
+      step,
+      problems: await stepMainProblems(deps, step.id),
+    })),
+  );
+  const ready = checked
+    .filter((entry) => entry.problems.length === 0)
+    .map((entry) => entry.step);
+  if (ready.length === 0) {
+    return unmergedRefusal(checked.flatMap((entry) => entry.problems));
+  }
   return json(
-    runnableSteps(deps.store.readSteps(), deps.kind).map((step) => ({
+    ready.map((step) => ({
       step: step.id,
       description: STEPS[step.id].title,
       prompt: builderPrompt(step, deps.kind),
