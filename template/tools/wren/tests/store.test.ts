@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -107,13 +108,72 @@ describe('the store', () => {
   test('replaces the outputs of an interview on each completion', () => {
     const store = openStore(':memory:', now);
     store.writeOutputs('sdlc', 1, [
-      { path: 'AGENTS.md', sha256: 'a' },
-      { path: 'CONTRIBUTING.md', sha256: 'b' },
+      { path: 'AGENTS.md', sha256: 'a', baseSha256: undefined },
+      { path: 'CONTRIBUTING.md', sha256: 'b', baseSha256: undefined },
     ]);
-    store.writeOutputs('sdlc', 2, [{ path: 'AGENTS.md', sha256: 'c' }]);
+    store.writeOutputs('sdlc', 2, [
+      { path: 'AGENTS.md', sha256: 'c', baseSha256: 'a' },
+    ]);
 
     expect(store.readOutputs('sdlc')).toEqual([
-      { path: 'AGENTS.md', sha256: 'c' },
+      { path: 'AGENTS.md', sha256: 'c', baseSha256: 'a' },
     ]);
+  });
+
+  test('reads the answers of the attempt that last completed', () => {
+    const store = openStore(':memory:', now);
+    store.writeInterview({
+      id: 'sdlc',
+      status: 'complete',
+      scriptVersion: 1,
+      attempt: 1,
+      answers: { branching: 'trunk' },
+    });
+    store.writeOutputs('sdlc', 1, [
+      { path: 'AGENTS.md', sha256: 'a', baseSha256: undefined },
+    ]);
+    store.writeInterview({
+      id: 'sdlc',
+      status: 'in-progress',
+      scriptVersion: 1,
+      attempt: 2,
+      answers: { branching: 'gitflow' },
+    });
+
+    expect(store.readCompletedAnswers('sdlc')).toEqual({ branching: 'trunk' });
+    expect(store.readCompletedAnswers('domain')).toEqual({});
+  });
+
+  test('arms a started build once', () => {
+    const store = openStore(':memory:', now);
+    store.armBuild();
+    expect(store.isBuildArmed()).toBe(false);
+
+    store.startBuild(['core']);
+    expect(store.isBuildArmed()).toBe(false);
+    store.armBuild();
+    expect(store.isBuildArmed()).toBe(true);
+  });
+
+  test('adds the newer columns to a schema 1 database', () => {
+    const path = databasePath();
+    const legacy = new Database(path);
+    legacy.run(`
+      create table outputs (interview_id text not null, path text not null, attempt integer not null,
+        sha256 text not null, written_at text not null, primary key (interview_id, path));
+      create table build (id integer primary key check (id = 1), started_at text not null);
+      insert into outputs values ('sdlc', 'AGENTS.md', 1, 'a', 'then');
+      insert into build values (1, 'then');
+      pragma user_version = 1;
+    `);
+    legacy.close();
+
+    const store = openStore(path, now);
+
+    expect(store.readOutputs('sdlc')).toEqual([
+      { path: 'AGENTS.md', sha256: 'a', baseSha256: undefined },
+    ]);
+    expect(store.isBuildArmed()).toBe(false);
+    store.close();
   });
 });

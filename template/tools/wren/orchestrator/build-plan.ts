@@ -1,4 +1,9 @@
-import { type InterviewRecord, isRequired, type Outcome } from './interview.ts';
+import {
+  type InterviewRecord,
+  isRequired,
+  type Outcome,
+  staleScript,
+} from './interview.ts';
 // The build plan: its steps, their order and the gate before it. It imports no Node module, because the Claude Code mod imports it.
 import { INTERVIEWS } from './interviews/index.ts';
 import {
@@ -87,6 +92,10 @@ export const buildGate = (
       reason: `The build starts once every interview is complete. Still to complete: ${waiting.join(', ')}.`,
     };
   }
+  const stale = requiredInterviews(kind).flatMap(
+    (id) => staleScript(INTERVIEWS[id], interviews[id]) ?? [],
+  );
+  if (stale.length > 0) return { outcome: 'refused', reason: stale.join(' ') };
   return { outcome: 'applied', value: planFor(kind) };
 };
 

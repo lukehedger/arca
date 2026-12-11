@@ -12,6 +12,7 @@ import {
   answerQuestion,
   completeInterview,
   type InterviewRecord,
+  isRequired,
   nextQuestion,
   type Outcome,
   pauseInterview,
@@ -33,7 +34,14 @@ export type InterviewDeps = {
   readonly store: Store;
   readonly kind: ProjectKind;
   readonly projectRootOf: (cwd: string) => string;
+  /** Whether `cwd` is in a linked worktree rather than the primary checkout. */
+  readonly isLinkedWorktree: (cwd: string) => boolean;
   readonly readFile: (path: string) => Promise<string | undefined>;
+  /** A path's text on origin/main as the checkout at `root` last fetched it, relative to the project root. */
+  readonly readBase: (
+    root: string,
+    path: string,
+  ) => Promise<string | undefined>;
   readonly applyStateMode: (root: string, mode: StateMode) => Promise<Applied>;
   readonly runScript: (root: string, script: CheckScript) => Promise<ScriptRun>;
 };
@@ -105,6 +113,8 @@ export const changeInterview = (
   id: InterviewId,
 ): Result => {
   const script = INTERVIEWS[id];
+  if (!isRequired(script, deps.kind))
+    return refusal(`A ${deps.kind} project has no ${id} interview.`);
   const record = deps.store.readInterview(id);
   switch (action) {
     case 'start':
@@ -203,6 +213,12 @@ const applyChosenMode = async (
     );
   }
   const applied = await deps.applyStateMode(root, mode);
+  const held = heldMode(deps, mode, applied);
+  if (held !== undefined) {
+    return refusal(
+      `The ${held} state mode already applied to ${root} and removed the ${mode} code, so the ${mode} mode cannot apply. Answer state-mode with ${held}, or restore the ${mode} blocks from the arca template by hand, then complete the interview again.`,
+    );
+  }
   const after = await failedCheck(deps, root, ['lint', 'types']);
   if (after !== undefined) {
     return refusal(
@@ -218,13 +234,32 @@ const applyChosenMode = async (
     : `\n\nApplied the ${mode} state mode to ${touched.join(', ')}.`;
 };
 
+/** The other mode, when an earlier completion applied it and left no block for this one. */
+const heldMode = (
+  deps: InterviewDeps,
+  mode: StateMode,
+  applied: Applied,
+): StateMode | undefined => {
+  if (applied.changed.length > 0 || applied.removed.length > 0)
+    return undefined;
+  const held = parseStateMode(
+    deps.store.readCompletedAnswers('architecture')['state-mode'],
+  );
+  return held === mode ? undefined : held;
+};
+
+const sha256 = (text: string): string =>
+  createHash('sha256').update(text).digest('hex');
+
+type Written = Pick<Output, 'path' | 'sha256'>;
+
 const checkOutputs = async (
   deps: InterviewDeps,
   id: InterviewId,
   root: string,
-): Promise<Result | readonly Output[]> => {
+): Promise<Result | readonly Written[]> => {
   const problems: string[] = [];
-  const outputs: Output[] = [];
+  const outputs: Written[] = [];
   for (const output of INTERVIEWS[id].outputs) {
     const text = await deps.readFile(join(root, output.path));
     if (text === undefined) {
@@ -238,10 +273,7 @@ const checkOutputs = async (
       problems.push(`${output.path} still holds ${left.join(', ')}.`);
       continue;
     }
-    outputs.push({
-      path: output.path,
-      sha256: createHash('sha256').update(text).digest('hex'),
-    });
+    outputs.push({ path: output.path, sha256: sha256(text) });
   }
   return problems.length > 0
     ? refusal(['The interview is not complete:', ...problems].join('\n'))
@@ -257,14 +289,30 @@ export const finishInterview = async (
   const record = deps.store.readInterview(id);
   const outcome = completeInterview(INTERVIEWS[id], record, deps.kind);
   if (outcome.outcome === 'refused') return refusal(outcome.reason);
+  // Completing applies the state mode, which must never change the primary checkout.
+  if (!deps.isLinkedWorktree(cwd)) {
+    return refusal(
+      `${cwd} is the primary checkout. Complete the ${id} interview from the worktree that holds its outputs: call EnterWorktree, write them there, then complete it again.`,
+    );
+  }
   const root = deps.projectRootOf(cwd);
   const written = await checkOutputs(deps, id, root);
   if ('exitCode' in written) return written;
   // The state mode can change an output, so the recorded hashes come after it.
   const note = await applyChosenMode(deps, record, root);
   if (typeof note !== 'string') return note;
-  const outputs = await checkOutputs(deps, id, root);
-  if ('exitCode' in outputs) return outputs;
+  const checked = await checkOutputs(deps, id, root);
+  if ('exitCode' in checked) return checked;
+  // The base shows the build whether origin/main still holds the version these outputs replace.
+  const outputs: readonly Output[] = await Promise.all(
+    checked.map(async (output) => {
+      const base = await deps.readBase(root, output.path);
+      return {
+        ...output,
+        baseSha256: base === undefined ? undefined : sha256(base),
+      };
+    }),
+  );
   deps.store.writeInterview(outcome.value);
   deps.store.writeOutputs(id, record.attempt, outputs);
   deps.store.log({

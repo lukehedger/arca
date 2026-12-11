@@ -90,6 +90,10 @@ export const parseBuildStart = (text: string): BuildStart | undefined => {
     : { message, offerTickets: value.offerTickets === true };
 };
 
+/** One argument, so the CLI parses a value that starts with a dash, such as a Markdown list. */
+export const option = (name: string, value: string): string =>
+  `--${name}=${value}`;
+
 /** A tool's argument the model must give as a string. */
 export const argumentOf = (
   input: Readonly<Record<string, unknown>>,

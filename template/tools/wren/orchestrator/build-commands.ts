@@ -1,4 +1,5 @@
 // The build commands of the orchestrator CLI. The Claude Code mod spawns the sessions and reports back through them.
+import { createHash } from 'node:crypto';
 import {
   buildGate,
   failStep,
@@ -22,18 +23,21 @@ import {
   refusal,
 } from './interview-commands.ts';
 import type { Outcome } from './interview.ts';
+import { INTERVIEWS } from './interviews/index.ts';
 import type { Store } from './store.ts';
-import type { ProjectKind, StepId } from './vocabulary.ts';
+import type { InterviewId, ProjectKind, StepId } from './vocabulary.ts';
 
 export type PullRequestState = 'open' | 'merged' | 'closed';
 
 export type BuildDeps = {
   readonly store: Store;
   readonly kind: ProjectKind;
-  /** The paths, relative to the project root, that origin/main lacks. Undefined when origin cannot be fetched. */
-  readonly missingOnMain: (
-    paths: readonly string[],
-  ) => Promise<readonly string[] | undefined>;
+  /** Fetches origin/main, and answers false when the fetch fails. */
+  readonly fetchMain: () => Promise<boolean>;
+  /** A path's text on origin/main, relative to the project root. */
+  readonly readMain: (path: string) => Promise<string | undefined>;
+  /** The files on origin/main that still hold a state-mode block. */
+  readonly stateBlocksOnMain: () => Promise<readonly string[]>;
   readonly pullRequestState: (
     url: string,
   ) => Promise<PullRequestState | undefined>;
@@ -77,29 +81,80 @@ const withStep = (
     : change(step);
 };
 
+const sha256 = (text: string): string =>
+  createHash('sha256').update(text).digest('hex');
+
+/** What keeps one interview's outputs on origin/main from being the ones it wrote. */
+const outputProblems = async (
+  deps: BuildDeps,
+  id: InterviewId,
+): Promise<readonly string[]> => {
+  const recorded = deps.store.readOutputs(id);
+  const problems = await Promise.all(
+    INTERVIEWS[id].outputs.map(async (output) => {
+      const text = await deps.readMain(output.path);
+      if (text === undefined) return [`${output.path} is missing.`];
+      const left = output.placeholders.filter((placeholder) =>
+        text.includes(placeholder),
+      );
+      if (left.length > 0)
+        return [`${output.path} still holds ${left.join(', ')}.`];
+      // A pull request may change an output in review, so only the version it replaced shows it never merged.
+      const written = recorded.find((row) => row.path === output.path);
+      const isUnmerged =
+        written?.baseSha256 !== undefined &&
+        written.baseSha256 !== written.sha256 &&
+        sha256(text) === written.baseSha256;
+      return isUnmerged
+        ? [
+            `${output.path} is still the version from before the ${id} interview.`,
+          ]
+        : [];
+    }),
+  );
+  return problems.flat();
+};
+
+/** What keeps origin/main from holding every interview's outputs and only the chosen state mode's code. */
+const mainProblems = async (deps: BuildDeps): Promise<readonly string[]> => {
+  const outputs = await Promise.all(
+    requiredInterviews(deps.kind).map((id) => outputProblems(deps, id)),
+  );
+  const blocks = await deps.stateBlocksOnMain();
+  return [
+    ...outputs.flat(),
+    ...(blocks.length === 0
+      ? []
+      : [`${blocks.join(', ')} still hold state-mode blocks.`]),
+  ];
+};
+
+/** Sessions spawn once the ticket offer is answered, or straight away when there is no offer to answer. */
+const startedBuild = (deps: BuildDeps, message: string): Result => {
+  const offerTickets =
+    readInterviews(deps.store).ticketing.status === 'complete' &&
+    !deps.store.isBuildArmed();
+  if (!offerTickets) deps.store.armBuild();
+  return json({ message, offerTickets });
+};
+
 /** Starts the plan once every interview is complete and its outputs are on origin/main. */
 export const startBuild = async (deps: BuildDeps): Promise<Result> => {
-  const interviews = readInterviews(deps.store);
-  const offerTickets = interviews.ticketing.status === 'complete';
-  if (deps.store.readBuildStart() !== undefined) {
-    return json({
-      message: 'The build has already started.',
-      offerTickets: false,
-    });
-  }
-  const gate = buildGate(interviews, deps.kind);
+  if (deps.store.readBuildStart() !== undefined)
+    return startedBuild(deps, 'The build has already started.');
+  const gate = buildGate(readInterviews(deps.store), deps.kind);
   if (gate.outcome === 'refused') return refusal(gate.reason);
-  const paths = requiredInterviews(deps.kind).flatMap((id) =>
-    deps.store.readOutputs(id).map((output) => output.path),
-  );
-  const missing = await deps.missingOnMain([...new Set(paths)]);
-  if (missing === undefined)
+  if (!(await deps.fetchMain()))
     return refusal(
       'The build starts from origin/main, and fetching it failed.',
     );
-  if (missing.length > 0) {
+  const problems = await mainProblems(deps);
+  if (problems.length > 0) {
     return refusal(
-      `Each build session starts from origin/main, which lacks ${missing.join(', ')}. Merge the interview outputs first.`,
+      [
+        'Each build session starts from origin/main, which is not ready. Merge the interview outputs first.',
+        ...problems.map((problem) => `- ${problem}`),
+      ].join('\n'),
     );
   }
   deps.store.startBuild(planFor(deps.kind));
@@ -108,23 +163,40 @@ export const startBuild = async (deps: BuildDeps): Promise<Result> => {
     kind: 'started',
     detail: planFor(deps.kind).join(', '),
   });
-  return json({
-    message: `Started the build plan: ${planFor(deps.kind).join(', ')}.`,
-    offerTickets,
-  });
+  return startedBuild(
+    deps,
+    `Started the build plan: ${planFor(deps.kind).join(', ')}.`,
+  );
+};
+
+/** Lets the started build spawn its sessions, once the ticket offer is answered. */
+export const runBuild = (store: Store): Result => {
+  if (store.readBuildStart() === undefined)
+    return refusal('The build has not started. Run /build start first.');
+  if (!store.isBuildArmed()) {
+    store.armBuild();
+    store.log({ subject: 'build', kind: 'armed', detail: '' });
+  }
+  return ok('The build runs its steps.');
 };
 
 /** The steps the mod may spawn now, with the prompt for each session. */
-export const listRunnable = (deps: Pick<BuildDeps, 'store' | 'kind'>): Result =>
-  json(
-    deps.store.readBuildStart() === undefined
-      ? []
-      : runnableSteps(deps.store.readSteps(), deps.kind).map((step) => ({
-          step: step.id,
-          description: STEPS[step.id].title,
-          prompt: builderPrompt(step, deps.kind),
-        })),
+export const listRunnable = (
+  deps: Pick<BuildDeps, 'store' | 'kind'>,
+): Result => {
+  if (deps.store.readBuildStart() === undefined) return json([]);
+  if (!deps.store.isBuildArmed())
+    return refusal(
+      'The build waits for the answer to the ticket offer. Run /build start to see it again.',
+    );
+  return json(
+    runnableSteps(deps.store.readSteps(), deps.kind).map((step) => ({
+      step: step.id,
+      description: STEPS[step.id].title,
+      prompt: builderPrompt(step, deps.kind),
+    })),
   );
+};
 
 export const markStarted = (
   store: Store,

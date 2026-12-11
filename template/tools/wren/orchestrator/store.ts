@@ -2,7 +2,7 @@
 import { Database } from 'bun:sqlite';
 import { z } from 'zod';
 import type { StepRecord } from './build-plan.ts';
-import { type InterviewRecord, notStarted } from './interview.ts';
+import { type Answers, type InterviewRecord, notStarted } from './interview.ts';
 import { INTERVIEWS } from './interviews/index.ts';
 import {
   INTERVIEW_STATUSES,
@@ -12,7 +12,7 @@ import {
   type StepId,
 } from './vocabulary.ts';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const SCHEMA = `
 create table if not exists interviews (
@@ -35,12 +35,14 @@ create table if not exists outputs (
   path text not null,
   attempt integer not null,
   sha256 text not null,
+  base_sha256 text,
   written_at text not null,
   primary key (interview_id, path)
 );
 create table if not exists build (
   id integer primary key check (id = 1),
-  started_at text not null
+  started_at text not null,
+  armed_at text
 );
 create table if not exists steps (
   id text primary key,
@@ -89,11 +91,20 @@ const stepRowSchema = z.object({
   ticket: optional,
 });
 
-const outputRowSchema = z.object({ path: z.string(), sha256: z.string() });
+const outputRowSchema = z
+  .object({ path: z.string(), sha256: z.string(), base_sha256: optional })
+  .transform((row) => ({
+    path: row.path,
+    sha256: row.sha256,
+    baseSha256: row.base_sha256,
+  }));
 
-const buildRowSchema = z.object({ started_at: z.string() });
+const buildRowSchema = z.object({ started_at: z.string(), armed_at: optional });
 
-export type Output = z.infer<typeof outputRowSchema>;
+const columnRowSchema = z.object({ name: z.string() });
+
+/** An output as an interview wrote it. The base is the version on origin/main that it replaces, if any. */
+export type Output = z.output<typeof outputRowSchema>;
 
 /** One entry of the append-only transcript: an answer, a status change or a report. */
 export type TranscriptEntry = {
@@ -111,8 +122,13 @@ export type Store = {
     outputs: readonly Output[],
   ) => void;
   readonly readOutputs: (id: InterviewId) => readonly Output[];
+  /** The answers of the attempt that last completed, which may be an earlier attempt than the current one. */
+  readonly readCompletedAnswers: (id: InterviewId) => Answers;
   readonly readBuildStart: () => string | undefined;
   readonly startBuild: (steps: readonly StepId[]) => void;
+  /** A started build spawns no session until it is armed, so the ticket offer is answered first. */
+  readonly isBuildArmed: () => boolean;
+  readonly armBuild: () => void;
   readonly readSteps: () => readonly StepRecord[];
   readonly writeStep: (step: StepRecord) => void;
   readonly log: (entry: TranscriptEntry) => void;
@@ -178,6 +194,17 @@ export const openStore = (path: string, now: () => string): Store => {
   database.run('pragma journal_mode = wal');
   database.run('pragma busy_timeout = 5000');
   database.run(SCHEMA);
+  // A schema 1 database predates these columns, and `create table if not exists` leaves its tables as they were.
+  const addColumn = (table: string, column: string): void => {
+    const columns = database
+      .query(`pragma table_info(${table})`)
+      .all()
+      .map((row) => columnRowSchema.parse(row).name);
+    if (!columns.includes(column))
+      database.run(`alter table ${table} add column ${column} text`);
+  };
+  addColumn('outputs', 'base_sha256');
+  addColumn('build', 'armed_at');
   const version = z
     .object({ user_version: z.number() })
     .parse(database.query('pragma user_version').get());
@@ -196,27 +223,42 @@ export const openStore = (path: string, now: () => string): Store => {
       .run({ at: now(), ...entry });
   };
 
+  const readAnswers = (id: InterviewId, attempt: number): Answers =>
+    Object.fromEntries(
+      database
+        .query(
+          'select question_id, answer from answers where interview_id = $id and attempt = $attempt',
+        )
+        .all({ id, attempt })
+        .map((row) => answerRowSchema.parse(row))
+        .map((answer) => [answer.question_id, answer.answer]),
+    );
+
   const readInterview = (id: InterviewId): InterviewRecord => {
     const row = database
       .query('select * from interviews where id = $id')
       .get({ id });
     if (row === null) return notStarted(id, INTERVIEWS[id]);
     const parsed = interviewRowSchema.parse(row);
-    const answers = database
-      .query(
-        'select question_id, answer from answers where interview_id = $id and attempt = $attempt',
-      )
-      .all({ id, attempt: parsed.attempt })
-      .map((answer) => answerRowSchema.parse(answer));
     return {
       id,
       status: parsed.status,
       scriptVersion: parsed.script_version,
       attempt: parsed.attempt,
-      answers: Object.fromEntries(
-        answers.map((answer) => [answer.question_id, answer.answer]),
-      ),
+      answers: readAnswers(id, parsed.attempt),
     };
+  };
+
+  const readCompletedAnswers = (id: InterviewId): Answers => {
+    const row = database
+      .query(
+        'select max(attempt) as attempt from outputs where interview_id = $id',
+      )
+      .get({ id });
+    const completed = z
+      .object({ attempt: z.number().int().nullable() })
+      .parse(row).attempt;
+    return completed === null ? {} : readAnswers(id, completed);
   };
 
   const writeInterview = database.transaction((record: InterviewRecord) => {
@@ -263,10 +305,17 @@ export const openStore = (path: string, now: () => string): Store => {
       for (const output of outputs) {
         database
           .query(
-            `insert into outputs (interview_id, path, attempt, sha256, written_at)
-           values ($id, $path, $attempt, $sha256, $at)`,
+            `insert into outputs (interview_id, path, attempt, sha256, base_sha256, written_at)
+           values ($id, $path, $attempt, $sha256, $baseSha256, $at)`,
           )
-          .run({ id, attempt, ...output, at: now() });
+          .run({
+            id,
+            attempt,
+            path: output.path,
+            sha256: output.sha256,
+            baseSha256: output.baseSha256 ?? null,
+            at: now(),
+          });
       }
     },
   );
@@ -302,6 +351,13 @@ export const openStore = (path: string, now: () => string): Store => {
     }
   });
 
+  const readBuild = (): z.infer<typeof buildRowSchema> | undefined => {
+    const row = database
+      .query('select started_at, armed_at from build where id = 1')
+      .get();
+    return row === null ? undefined : buildRowSchema.parse(row);
+  };
+
   return {
     readInterview,
     writeInterview,
@@ -309,17 +365,21 @@ export const openStore = (path: string, now: () => string): Store => {
     readOutputs: (id) =>
       database
         .query(
-          'select path, sha256 from outputs where interview_id = $id order by path',
+          'select path, sha256, base_sha256 from outputs where interview_id = $id order by path',
         )
         .all({ id })
         .map((row) => outputRowSchema.parse(row)),
-    readBuildStart: () => {
-      const row = database
-        .query('select started_at from build where id = 1')
-        .get();
-      return row === null ? undefined : buildRowSchema.parse(row).started_at;
-    },
+    readCompletedAnswers,
+    readBuildStart: () => readBuild()?.started_at,
     startBuild,
+    isBuildArmed: () => readBuild()?.armed_at !== undefined,
+    armBuild: () => {
+      database
+        .query(
+          'update build set armed_at = coalesce(armed_at, $at) where id = 1',
+        )
+        .run({ at: now() });
+    },
     readSteps: () => {
       const rows = database
         .query('select * from steps')

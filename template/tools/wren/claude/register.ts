@@ -5,6 +5,7 @@ import {
   commandRefusal,
   pathRefusal,
 } from '../worktree/guard.ts';
+import { detail, git, refreshOriginMain } from './git.ts';
 import { registerOrchestrator } from './orchestrator.ts';
 
 // Claude Code's native worktrees do the isolation. This module makes it compulsory and starts each one from a fresh origin/main.
@@ -14,31 +15,11 @@ const OPTIONAL_PATH_TOOLS: Readonly<Record<string, string>> = {
   MultiEdit: 'file_path',
 };
 
-const GIT_TIMEOUT_MS = 60_000;
-
-type GitResult = {
-  readonly exitCode: number;
-  readonly stderr: string;
-  readonly stdout: string;
-};
-
 /** A directory outside any Git repository has nothing to isolate. */
 type Located = Checkout | 'outside-git';
 
 /** The checkout of a directory never changes, so each is read once per module load. */
 const checkouts = new Map<string, Promise<Located>>();
-
-const git = (
-  $: EngineInterface,
-  cwd: string,
-  arguments_: readonly string[],
-): Promise<GitResult> =>
-  $.process.run(['git', '-C', cwd, ...arguments_], {
-    timeoutMs: GIT_TIMEOUT_MS,
-  });
-
-const detail = (result: GitResult, fallback: string): string =>
-  result.stderr.trim() === '' ? fallback : result.stderr.trim();
 
 const readCheckout = async (
   $: EngineInterface,
@@ -134,64 +115,15 @@ const hookFailureDetail = (failure: HookFailure): string =>
     ? 'it ran out of time'
     : (failure.message ?? 'it threw');
 
-/**
- * Fetches origin/main before Claude Code creates a worktree. Its own fetch is
- * skipped when the last one is under a day old and falls back to a stale ref
- * when it fails, so a worktree could otherwise start from old code.
- */
-async function refreshOriginMain(
-  $: EngineInterface,
-): Promise<string | undefined> {
-  const cwd = await $.session.cwd();
-  const fetched = await git($, cwd, ['fetch', 'origin', 'main']);
-  if (fetched.exitCode !== 0) {
-    return `wren starts every worktree from a fresh origin/main, and the fetch failed: ${detail(fetched, 'git fetch failed')}. Report this to the user and stop.`;
-  }
-  // A repository that was not cloned has no origin/HEAD, so Claude Code would branch from the local HEAD.
-  const head = await git($, cwd, [
-    'symbolic-ref',
-    '--quiet',
-    'refs/remotes/origin/HEAD',
-  ]);
-  if (head.exitCode !== 0) {
-    const set = await git($, cwd, ['remote', 'set-head', 'origin', 'main']);
-    if (set.exitCode !== 0) {
-      return `wren could not point origin/HEAD at origin/main: ${detail(set, 'git remote set-head failed')}. Report this to the user and stop.`;
-    }
-  }
-  await ignoreWorktrees($, cwd).catch((error: unknown) =>
-    $.ui.log(
-      `wren could not add ${WORKTREE_PATTERN} to .git/info/exclude: ${error instanceof Error ? error.message : 'unknown error'}`,
-    ),
-  );
-  return undefined;
-}
-
-const WORKTREE_PATTERN = '/.claude/worktrees/';
-
-/** Claude Code does not ignore its worktrees, and a migration's `.gitignore` sits below the repository root, so the clone's own exclude file does it. */
-async function ignoreWorktrees($: EngineInterface, cwd: string): Promise<void> {
-  const common = await git($, cwd, [
-    'rev-parse',
-    '--path-format=absolute',
-    '--git-common-dir',
-  ]);
-  if (common.exitCode !== 0)
-    throw new Error(detail(common, 'git rev-parse failed'));
-  const path = `${common.stdout.trim()}/info/exclude`;
-  const current = await $.fs.read(path).catch(() => '');
-  if (current.split('\n').includes(WORKTREE_PATTERN)) return;
-  const separator = current === '' || current.endsWith('\n') ? '' : '\n';
-  await $.fs.write(path, `${current}${separator}${WORKTREE_PATTERN}\n`);
-}
-
 export const register: Register = (on) => {
   registerOrchestrator(on);
 
   on('tool.call', { tool: 'EnterWorktree' }, async ($, e, next) => {
     if (e.path !== undefined) return next(e);
-    const refusal = await refreshOriginMain($);
-    return refusal === undefined ? next(e) : { deny: refusal };
+    const refusal = await refreshOriginMain($, await $.session.cwd());
+    return refusal === undefined
+      ? next(e)
+      : { deny: `${refusal} Report this to the user and stop.` };
   }).catch((_$, e, next) =>
     next.called
       ? next(e)

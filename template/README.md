@@ -27,9 +27,9 @@ The wren plugin runs the arca orchestrator. It records five interviews and a bui
 | `sdlc`         | `CONTRIBUTING.md` and `AGENTS.md`                      |
 | `migration`    | `docs/migration-plan.md`, `docs/parity-tests.md`       |
 
-Only a migration needs the `migration` interview. Run `/interview start <interview>` in any order. `/interview pause`, `/interview resume` and `/interview redo` stop an interview, continue it at its next unanswered question or start it again. Each interview writes its outputs in a worktree. Merge them to `main`.
+Only a migration needs the `migration` interview. Run `/interview start <interview>` in any order. `/interview pause`, `/interview resume` and `/interview redo` stop an interview, continue it at its next unanswered question or start it again. Each interview writes its outputs and completes in a worktree, so the state mode never changes your own checkout. Merge the outputs to `main`.
 
-`/build start` refuses until every interview is complete and its outputs are on `origin/main`. It offers one ticket per step through the tickets skill. Each step then runs as a wren session in its own worktree and opens a pull request: core, shell, infra and pipelines, plus prepare-migration for a migration. A step starts once the pull requests of the steps it depends on merge. `/build` continues the plan, `/build retry <step>` runs a failed step again and `/build merged <step>` completes a step whose merge the plugin cannot see.
+`/build start` refuses until every interview is complete and its outputs are on `origin/main`. It checks the contents: an output that still holds a placeholder or the version from before its interview fails, and so does a state-mode block. It offers one ticket per step through the tickets skill. No step starts until you answer the offer. Each step then runs as a wren session in its own worktree and opens a pull request: core, shell, infra and pipelines, plus prepare-migration for a migration. A step starts once the pull requests of the steps it depends on merge. `/build` continues the plan, `/build retry <step>` runs a failed step again and `/build merged <step>` completes a step whose merge the plugin cannot see.
 
 ## Commands
 

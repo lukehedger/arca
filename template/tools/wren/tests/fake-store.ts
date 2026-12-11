@@ -16,17 +16,24 @@ export type Fakes = InterviewDeps &
     /** The checks that fail, named as in `checks`. */
     readonly failingChecks: Set<string>;
     readonly pullRequests: Map<string, PullRequestState>;
+    /** The files on origin/main, relative to the project root. */
+    readonly main: Map<string, string>;
+    readonly stateBlocks: string[];
+    readonly origin: { isReachable: boolean };
   };
 
-export const createFakes = (
-  kind: ProjectKind,
-  missing: readonly string[] | undefined = [],
-): Fakes => {
+/** The primary checkout. Every other directory is a linked worktree. */
+export const PRIMARY = '/primary';
+
+export const createFakes = (kind: ProjectKind): Fakes => {
   const files = new Map<string, string>();
   const appliedModes: StateMode[] = [];
   const checks: string[] = [];
   const failingChecks = new Set<string>();
   const pullRequests = new Map<string, PullRequestState>();
+  const main = new Map<string, string>();
+  const stateBlocks: string[] = [];
+  const origin = { isReachable: true };
   return {
     store: openStore(':memory:', () => '2026-01-01T00:00:00.000Z'),
     kind,
@@ -35,8 +42,13 @@ export const createFakes = (
     checks,
     failingChecks,
     pullRequests,
+    main,
+    stateBlocks,
+    origin,
     projectRootOf: (cwd) => `${cwd}/app`,
+    isLinkedWorktree: (cwd) => cwd !== PRIMARY,
     readFile: async (path) => files.get(path),
+    readBase: async (_root, path) => main.get(path),
     applyStateMode: async (_root, mode) => {
       appliedModes.push(mode);
       return { changed: ['DOMAIN.md'], removed: ['packages/store/crud.ts'] };
@@ -48,7 +60,9 @@ export const createFakes = (
         ? { exitCode: 1, output: `${check} failed` }
         : { exitCode: 0, output: '' };
     },
-    missingOnMain: async () => missing,
+    fetchMain: async () => origin.isReachable,
+    readMain: async (path) => main.get(path),
+    stateBlocksOnMain: async () => stateBlocks,
     pullRequestState: async (url) => pullRequests.get(url),
   };
 };

@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { hasBlocks } from '../orchestrator/blocks.ts';
 import {
   type BuildDeps,
   confirmMerge,
@@ -15,6 +16,7 @@ import {
   recordTicket,
   reconcile,
   retry,
+  runBuild,
   showDisplay,
   startBuild,
   syncReviews,
@@ -43,20 +45,30 @@ const fail = (message: string): never => {
 
 const PROJECT_ROOT = resolve(import.meta.dirname, '../../..');
 
-const { positionals, values } = parseArgs({
-  allowPositionals: true,
-  options: {
-    agent: { type: 'string' },
-    answer: { type: 'string' },
-    cwd: { type: 'string' },
-    live: { type: 'string', default: '' },
-    outcome: { type: 'string' },
-    'pull-request': { type: 'string' },
-    reason: { type: 'string' },
-    summary: { type: 'string', default: '' },
-    ticket: { type: 'string' },
-  },
-});
+const OPTIONS = {
+  agent: { type: 'string' },
+  answer: { type: 'string' },
+  cwd: { type: 'string' },
+  live: { type: 'string', default: '' },
+  outcome: { type: 'string' },
+  'pull-request': { type: 'string' },
+  reason: { type: 'string' },
+  summary: { type: 'string', default: '' },
+  ticket: { type: 'string' },
+} as const;
+
+/** A value that starts with a dash, such as a Markdown list, parses only as `--option=value`. */
+const parseCommandLine = () => {
+  try {
+    return parseArgs({ allowPositionals: true, options: OPTIONS });
+  } catch (error: unknown) {
+    throw new UsageError(
+      error instanceof Error ? error.message : 'The arguments do not parse.',
+    );
+  }
+};
+
+type CommandLine = ReturnType<typeof parseCommandLine>;
 
 const run = (
   command: readonly string[],
@@ -87,25 +99,44 @@ const runScript = async (
   return { exitCode, output: `${stdout}${stderr}` };
 };
 
-const missingOnMain = async (
-  paths: readonly string[],
-): Promise<readonly string[] | undefined> => {
-  if (
-    run(['git', 'fetch', '--quiet', 'origin', 'main'], PROJECT_ROOT)
-      .exitCode !== 0
-  )
-    return undefined;
-  const prefix = run(
-    ['git', 'rev-parse', '--show-prefix'],
+const fetchMain = async (): Promise<boolean> =>
+  run(['git', 'fetch', '--quiet', 'origin', 'main'], PROJECT_ROOT).exitCode ===
+  0;
+
+/** `origin/main:./path` names the path relative to the directory Git runs in. The text stays untrimmed, so its hash matches the file's. */
+const readMainAt = async (
+  root: string,
+  path: string,
+): Promise<string | undefined> => {
+  const shown = Bun.spawnSync(['git', 'show', `origin/main:./${path}`], {
+    cwd: root,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  return shown.exitCode === 0 ? shown.stdout.toString() : undefined;
+};
+
+const SPACE = '[[:space:]]*';
+
+const STATE_MARKER = `^${SPACE}(<!--|//|#)${SPACE}if: (event-sourcing|crud)${SPACE}(-->)?${SPACE}$`;
+
+/** Git greps for candidates, and the block parser confirms each one in its own file syntax. */
+const stateBlocksOnMain = async (): Promise<readonly string[]> => {
+  const found = run(
+    ['git', 'grep', '-l', '-E', STATE_MARKER, 'origin/main', '--', '.'],
     PROJECT_ROOT,
-  ).stdout;
-  return paths.filter(
-    (path) =>
-      run(
-        ['git', 'cat-file', '-e', `origin/main:${prefix}${path}`],
-        PROJECT_ROOT,
-      ).exitCode !== 0,
   );
+  const paths = found.stdout
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => line.slice('origin/main:'.length));
+  const blocks = await Promise.all(
+    paths.map(async (path) => {
+      const text = await readMainAt(PROJECT_ROOT, path);
+      return text !== undefined && hasBlocks(path, text) ? [path] : [];
+    }),
+  );
+  return blocks.flat();
 };
 
 const PULL_REQUEST_STATES: Readonly<Record<string, PullRequestState>> = {
@@ -128,6 +159,7 @@ const required = (value: string | undefined, name: string): string =>
   value === undefined || value === '' ? fail(`${name} is required.`) : value;
 
 const interviewIdAt = (
+  { positionals }: CommandLine,
   index: number,
 ): NonNullable<ReturnType<typeof parseInterviewId>> =>
   parseInterviewId(positionals[index] ?? '') ??
@@ -135,29 +167,36 @@ const interviewIdAt = (
     'Name an interview: domain, architecture, ticketing, sdlc or migration.',
   );
 
-const stepIdAt = (index: number): NonNullable<ReturnType<typeof parseStepId>> =>
+const stepIdAt = (
+  { positionals }: CommandLine,
+  index: number,
+): NonNullable<ReturnType<typeof parseStepId>> =>
   parseStepId(positionals[index] ?? '') ??
   fail('Name a step: core, shell, infra, pipelines or prepare-migration.');
 
-const interview = (deps: InterviewDeps): Result | Promise<Result> => {
+const interview = (
+  deps: InterviewDeps,
+  line: CommandLine,
+): Result | Promise<Result> => {
+  const { positionals, values } = line;
   const action = positionals[1];
   switch (action) {
     case 'start':
     case 'resume':
     case 'pause':
     case 'redo':
-      return changeInterview(deps, action, interviewIdAt(2));
+      return changeInterview(deps, action, interviewIdAt(line, 2));
     case 'answer':
       return recordAnswer(
         deps,
-        interviewIdAt(2),
+        interviewIdAt(line, 2),
         required(positionals[3], 'The question'),
         required(values.answer, '--answer'),
       );
     case 'complete':
       return finishInterview(
         deps,
-        interviewIdAt(2),
+        interviewIdAt(line, 2),
         required(values.cwd, '--cwd'),
       );
     default:
@@ -167,22 +206,28 @@ const interview = (deps: InterviewDeps): Result | Promise<Result> => {
   }
 };
 
-const build = (deps: BuildDeps): Result | Promise<Result> => {
+const build = (
+  deps: BuildDeps,
+  line: CommandLine,
+): Result | Promise<Result> => {
+  const { positionals, values } = line;
   switch (positionals[1]) {
     case 'start':
       return startBuild(deps);
+    case 'run':
+      return runBuild(deps.store);
     case 'runnable':
       return listRunnable(deps);
     case 'started':
       return markStarted(
         deps.store,
-        stepIdAt(2),
+        stepIdAt(line, 2),
         required(values.agent, '--agent'),
       );
     case 'report':
       return recordReport(
         deps.store,
-        stepIdAt(2),
+        stepIdAt(line, 2),
         values.outcome === 'shipped'
           ? {
               outcome: 'shipped',
@@ -201,23 +246,24 @@ const build = (deps: BuildDeps): Result | Promise<Result> => {
     case 'sync':
       return syncReviews(deps);
     case 'merged':
-      return confirmMerge(deps.store, stepIdAt(2));
+      return confirmMerge(deps.store, stepIdAt(line, 2));
     case 'retry':
-      return retry(deps.store, stepIdAt(2));
+      return retry(deps.store, stepIdAt(line, 2));
     case 'ticket':
       return recordTicket(
         deps.store,
-        stepIdAt(2),
+        stepIdAt(line, 2),
         required(values.ticket, '--ticket'),
       );
     default:
       return refusal(
-        'Usage: build <start|runnable|started|report|ended|reconcile|sync|merged|retry|ticket>',
+        'Usage: build <start|run|runnable|started|report|ended|reconcile|sync|merged|retry|ticket>',
       );
   }
 };
 
 const main = async (): Promise<Result> => {
+  const line = parseCommandLine();
   const location = locate(PROJECT_ROOT);
   mkdirSync(dirname(location.database), { recursive: true });
   const store = openStore(location.database, () => new Date().toISOString());
@@ -226,15 +272,20 @@ const main = async (): Promise<Result> => {
       store,
       kind: PROJECT_KIND,
       projectRootOf: location.projectRootOf,
+      isLinkedWorktree: location.isLinkedWorktree,
       readFile: (path: string) => readFile(path, 'utf8').catch(() => undefined),
+      readBase: readMainAt,
       applyStateMode,
       runScript,
-      missingOnMain,
+      fetchMain,
+      readMain: (path: string) => readMainAt(PROJECT_ROOT, path),
+      stateBlocksOnMain,
       pullRequestState,
     };
-    if (positionals[0] === 'display') return showDisplay(deps);
-    if (positionals[0] === 'interview') return await interview(deps);
-    if (positionals[0] === 'build') return await build(deps);
+    const [command] = line.positionals;
+    if (command === 'display') return showDisplay(deps);
+    if (command === 'interview') return await interview(deps, line);
+    if (command === 'build') return await build(deps, line);
     return refusal('Usage: arca.ts <display | interview ... | build ...>');
   } finally {
     store.close();

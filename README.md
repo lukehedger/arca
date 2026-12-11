@@ -32,11 +32,11 @@ Open Claude Code in the new project and run `/interview start <interview>`. Comp
 | `sdlc`         | branches, reviews, checks, environments, approvals and what agents may do        | `CONTRIBUTING.md` and `AGENTS.md`                           |
 | `migration`    | the assessment, the traffic shift, the data movement and the parity scope        | `docs/migration-plan.md` and `docs/parity-tests.md`         |
 
-A greenfield project skips the `migration` interview. An interview completes only once its outputs exist with every placeholder filled. The band above the prompt shows the progress. `/arca` opens the detail.
+A greenfield project skips the `migration` interview. An interview completes only in a worktree, once its outputs exist with every placeholder filled. The band above the prompt shows the progress. `/arca` opens the detail.
 
 ## build
 
-`/build start` refuses until every interview is complete and its outputs are on `origin/main`. It then offers one ticket per build step through the tickets skill. It runs each step as a wren session in its own worktree from `origin/main`:
+`/build start` refuses until every interview is complete and its outputs are on `origin/main`. On `origin/main`, each output must hold no placeholder and must differ from the version its interview replaced, and no state-mode block may remain. `/build start` then offers one ticket per build step through the tickets skill. No step starts until the offer is answered. It runs each step as a wren session in its own worktree from `origin/main`:
 
 1. **Build core** from `DOMAIN.md`.
 2. **Build shell**: the handlers, the gate bindings and the store, plus the routing config for a migration.

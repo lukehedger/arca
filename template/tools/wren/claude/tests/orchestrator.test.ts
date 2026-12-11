@@ -1,4 +1,4 @@
-import type { On } from 'claude-code';
+import type { AgentInfo, On } from 'claude-code';
 import { describe, type Engine, expect, mock, test } from 'claude-code/testing';
 
 type CliAnswer = {
@@ -31,8 +31,8 @@ const typed = (command: string, args: string) => ({
 const answerCli = (
   on: On,
   answers: Readonly<Record<string, CliAnswer>> = {},
+  calls: string[] = [],
 ): string[] => {
-  const calls: string[] = [];
   on('process.run', (_$, e) => {
     const [, script = '', ...args] = e.argv;
     const isCli = script.endsWith('/scripts/arca.ts');
@@ -60,6 +60,7 @@ const answerCli = (
 /** Stands for the engine beneath the session start, recording what the mod registers. */
 const answerSession = (
   on: On,
+  agents: readonly { readonly id: string; readonly type: string }[] = [],
 ): {
   readonly commands: string[];
   readonly tools: string[];
@@ -72,7 +73,21 @@ const answerSession = (
   };
   on('session.start', (_$, e) => ({ cwd: e.cwd }));
   on('session.cwd', () => ({ value: '/repo' }));
-  on('agent.list', () => ({ value: [] }));
+  on('agent.list', () => ({
+    value: agents.map((agent): AgentInfo => ({
+      ...agent,
+      cwd: '/repo',
+      description: agent.type,
+      hasRow: true,
+      kind: 'local_agent',
+      label: agent.type,
+      startTime: 0,
+      status: 'running',
+      taskStatus: 'running',
+      tokenCount: 0,
+      tokenSamples: [],
+    })),
+  }));
   on('fs.read', () => ({ value: '---\nname: wren\n---\nYou are wren.' }));
   on('command.register', (_$, e) => {
     registered.commands.push(e.name);
@@ -93,9 +108,11 @@ const startSession = async (
   $: Engine,
   on: On,
   answers: Readonly<Record<string, CliAnswer>> = {},
+  agents: readonly { readonly id: string; readonly type: string }[] = [],
+  log: string[] = [],
 ) => {
-  const registered = answerSession(on);
-  const calls = answerCli(on, answers);
+  const registered = answerSession(on, agents);
+  const calls = answerCli(on, answers, log);
   const clock = mock.clock(on);
   await $.session.start({
     cwd: '/repo',
@@ -119,7 +136,7 @@ describe('the orchestrator mod', () => {
       'build_run',
     ]);
     expect(registered.agents).toEqual(['builder worktree']);
-    expect(calls).toEqual(['build reconcile --live ', 'display']);
+    expect(calls).toEqual(['build reconcile --live=', 'display']);
   });
 
   test('starts an interview by handing its brief to the model', async ($, on) => {
@@ -251,7 +268,86 @@ describe('the orchestrator mod', () => {
       reason: 'answer',
     });
 
-    expect(calls).toContain('build ended --agent agent-1');
+    expect(calls).toContain('build ended --agent=agent-1');
+  });
+
+  test('leaves the build alone when a session of another type ends', async ($, on) => {
+    on('turn.complete', (_$, e) => ({ text: e.answer }));
+    const { calls } = await startSession($, on, {}, [
+      { id: 'agent-explore', type: 'Explore' },
+    ]);
+
+    await $.turn.complete({
+      answer: 'done',
+      durationMs: 1,
+      isAborted: false,
+      turnId: 't1',
+      agentId: 'agent-explore',
+      reason: 'answer',
+    });
+
+    expect(calls.filter((call) => call.startsWith('build ended'))).toEqual([]);
+  });
+
+  test('passes an answer that starts with a dash as one argument', async ($, on) => {
+    const { calls } = await startSession($, on);
+
+    await $.tool.call({
+      tool: 'mcp__wren__interview_answer',
+      interview: 'domain',
+      question: 'terms',
+      answer: '- **Account** - holds a balance',
+    });
+
+    expect(calls).toContain(
+      'interview answer domain terms --answer=- **Account** - holds a balance',
+    );
+  });
+
+  test('lets the build spawn once the ticket offer is answered, one spawn at a time', async ($, on) => {
+    const log: string[] = [];
+    on('agent.spawn', (_$, e) => {
+      log.push(`spawn ${e.description}`);
+      return { model: 'opus' };
+    });
+    await startSession(
+      $,
+      on,
+      { 'build runnable': { exitCode: 0, stdout: RUNNABLE } },
+      [],
+      log,
+    );
+
+    await Promise.all([
+      $.tool.call({ tool: 'mcp__wren__build_run' }),
+      $.tool.call({ tool: 'mcp__wren__build_run' }),
+    ]);
+
+    expect(
+      log.filter(
+        (entry) => entry === 'build runnable' || entry.startsWith('spawn'),
+      ),
+    ).toEqual([
+      'build runnable',
+      'spawn Build core',
+      'build runnable',
+      'spawn Build core',
+    ]);
+  });
+
+  test('refuses to run a build the orchestrator refuses', async ($, on) => {
+    await startSession($, on, {
+      'build run': {
+        exitCode: 1,
+        stderr: 'The build has not started. Run /build start first.',
+      },
+    });
+
+    const result = await $.tool.call({ tool: 'mcp__wren__build_run' });
+
+    expect(result.deny).toBe(
+      'The build has not started. Run /build start first.',
+    );
   });
 
   test('shows the progress above the prompt', async ($, on) => {

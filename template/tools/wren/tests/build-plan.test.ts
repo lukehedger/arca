@@ -85,6 +85,18 @@ describe('the build gate', () => {
     });
   });
 
+  test('refuses an interview completed against an older script', () => {
+    const complete = interviews('greenfield');
+    const stale = { ...complete.sdlc, scriptVersion: 0 };
+
+    expect(buildGate({ ...complete, sdlc: stale }, 'greenfield')).toMatchObject(
+      {
+        outcome: 'refused',
+        reason: expect.stringContaining('Redo the interview.'),
+      },
+    );
+  });
+
   test('needs no migration interview for a greenfield project', () => {
     expect(
       buildGate(interviews('greenfield', ['migration']), 'greenfield').outcome,

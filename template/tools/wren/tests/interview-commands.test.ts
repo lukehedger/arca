@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import {
   changeInterview,
   finishInterview,
@@ -8,7 +9,7 @@ import { ARCHITECTURE_DECISIONS } from '../orchestrator/interviews/architecture.
 import { INTERVIEWS } from '../orchestrator/interviews/index.ts';
 import type { InterviewId } from '../orchestrator/vocabulary.ts';
 import { answeredRecord } from './answers.ts';
-import { createFakes, type Fakes } from './fake-store.ts';
+import { createFakes, type Fakes, PRIMARY } from './fake-store.ts';
 
 const writeOutputs = (
   fakes: Fakes,
@@ -18,6 +19,9 @@ const writeOutputs = (
   for (const output of INTERVIEWS[id].outputs)
     fakes.files.set(`/work/app/${output.path}`, text);
 };
+
+const sha256 = (text: string): string =>
+  createHash('sha256').update(text).digest('hex');
 
 const completableArchitecture = (): Fakes => {
   const fakes = createFakes('greenfield');
@@ -79,6 +83,15 @@ describe('an interview command', () => {
     ).toContain('Next question (architecture/synchronous-operations)');
   });
 
+  test('refuses an interview the project does not need', () => {
+    const fakes = createFakes('greenfield');
+
+    expect(changeInterview(fakes, 'start', 'migration')).toEqual({
+      exitCode: 1,
+      text: 'A greenfield project has no migration interview.',
+    });
+  });
+
   test('asks for the outputs once the last question has an answer', () => {
     const fakes = createFakes('greenfield');
     fakes.store.writeInterview(answeredRecord('sdlc', 'greenfield'));
@@ -122,6 +135,73 @@ describe('completing an interview', () => {
     expect(
       fakes.store.readOutputs('sdlc').map((output) => output.path),
     ).toEqual(['AGENTS.md', 'CONTRIBUTING.md']);
+  });
+
+  test('refuses to complete from the primary checkout and changes nothing there', async () => {
+    const fakes = completableArchitecture();
+    for (const output of INTERVIEWS.architecture.outputs)
+      fakes.files.set(`${PRIMARY}/app/${output.path}`, 'Written.');
+
+    const result = await finishInterview(fakes, 'architecture', PRIMARY);
+
+    expect(result.text).toBe(
+      '/primary is the primary checkout. Complete the architecture interview from the worktree that holds its outputs: call EnterWorktree, write them there, then complete it again.',
+    );
+    expect(fakes.appliedModes).toEqual([]);
+    expect(fakes.store.readInterview('architecture').status).toBe(
+      'in-progress',
+    );
+  });
+
+  test('records the version on origin/main that each output replaces', async () => {
+    const fakes = createFakes('greenfield');
+    fakes.store.writeInterview(answeredRecord('sdlc', 'greenfield'));
+    writeOutputs(fakes, 'sdlc');
+    fakes.main.set('AGENTS.md', 'Before.');
+
+    await finishInterview(fakes, 'sdlc', '/work');
+
+    expect(fakes.store.readOutputs('sdlc')).toEqual([
+      {
+        path: 'AGENTS.md',
+        sha256: sha256('Written.'),
+        baseSha256: sha256('Before.'),
+      },
+      {
+        path: 'CONTRIBUTING.md',
+        sha256: sha256('Written.'),
+        baseSha256: undefined,
+      },
+    ]);
+  });
+
+  test('refuses a redo that switches the state mode once the other mode is gone', async () => {
+    const fakes = completableArchitecture();
+    await finishInterview(fakes, 'architecture', '/work');
+    changeInterview(fakes, 'redo', 'architecture');
+    fakes.store.writeInterview({
+      ...answeredRecord('architecture', 'greenfield', 'in-progress', {
+        'state-mode': 'event-sourcing',
+      }),
+      attempt: 2,
+    });
+    const applyStateMode: Fakes['applyStateMode'] = async () => ({
+      changed: [],
+      removed: [],
+    });
+
+    const result = await finishInterview(
+      { ...fakes, applyStateMode },
+      'architecture',
+      '/work',
+    );
+
+    expect(result.text).toContain(
+      'The crud state mode already applied to /work/app and removed the event-sourcing code',
+    );
+    expect(fakes.store.readInterview('architecture').status).toBe(
+      'in-progress',
+    );
   });
 
   test('applies no state mode while the architecture output still holds its placeholder', async () => {

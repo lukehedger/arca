@@ -6,10 +6,11 @@ import type {
   ToolSpec,
 } from 'claude-code';
 import { ticketOffer } from '../orchestrator/brief.ts';
-import { argumentOf, parseBuildStart, runArca } from './arca-cli.ts';
+import { argumentOf, option, parseBuildStart, runArca } from './arca-cli.ts';
 import {
   BUILDER_NAME,
   continueBuild,
+  recordAgentEnd,
   registerBuilder,
   spawnRunnable,
 } from './build-runner.ts';
@@ -213,21 +214,16 @@ const reportArgs = (
         'build',
         'report',
         step,
-        '--outcome',
-        'shipped',
-        '--pull-request',
-        argumentOf(input, 'pullRequest'),
-        '--summary',
-        argumentOf(input, 'summary'),
+        option('outcome', 'shipped'),
+        option('pull-request', argumentOf(input, 'pullRequest')),
+        option('summary', argumentOf(input, 'summary')),
       ]
     : [
         'build',
         'report',
         step,
-        '--outcome',
-        'blocked',
-        '--reason',
-        argumentOf(input, 'reason'),
+        option('outcome', 'blocked'),
+        option('reason', argumentOf(input, 'reason')),
       ];
 };
 
@@ -239,7 +235,7 @@ const startSession = async ($: EngineInterface): Promise<void> => {
   ]);
   // Background sessions end with the process, so a step that was running when it stopped has lost its session.
   const live = (await $.agent.list()).map((agent) => agent.id);
-  await runArca($, ['build', 'reconcile', '--live', live.join(',')]);
+  await runArca($, ['build', 'reconcile', option('live', live.join(','))]);
   await refreshDisplay($);
   $.clock.every(SYNC_INTERVAL_MS, () => {
     continueBuild($, builderType($)).catch((error: unknown) =>
@@ -314,8 +310,7 @@ export const registerOrchestrator = (on: On): void => {
       'answer',
       argumentOf(input, 'interview'),
       argumentOf(input, 'question'),
-      '--answer',
-      argumentOf(input, 'answer'),
+      option('answer', argumentOf(input, 'answer')),
     ]);
   }).catch(toolFailure);
 
@@ -325,8 +320,7 @@ export const registerOrchestrator = (on: On): void => {
       'interview',
       'complete',
       argumentOf(input, 'interview'),
-      '--cwd',
-      await callDirectory($, e.agentId),
+      option('cwd', await callDirectory($, e.agentId)),
     ]);
   }).catch(toolFailure);
 
@@ -345,21 +339,28 @@ export const registerOrchestrator = (on: On): void => {
       'build',
       'ticket',
       argumentOf(input, 'step'),
-      '--ticket',
-      argumentOf(input, 'ticket'),
+      option('ticket', argumentOf(input, 'ticket')),
     ]);
   }).catch(toolFailure);
 
-  on('tool.call', { tool: 'mcp__wren__build_run' }, async ($) => ({
-    result: await spawnRunnable($, builderType($)),
-  })).catch(toolFailure);
+  // The ticket offer holds the build's sessions back, so the model's answer to it lets them spawn.
+  on('tool.call', { tool: 'mcp__wren__build_run' }, async ($) => {
+    const ran = await runArca($, ['build', 'run']);
+    return ran.isOk
+      ? { result: await spawnRunnable($, builderType($)) }
+      : { deny: ran.text };
+  }).catch(toolFailure);
 
   // A build session that ends while its step still runs never reported, so its step fails.
   on('turn.complete', async ($, e, next) => {
     const completed = await next(e);
     if (e.agentId !== undefined) {
-      await runArca($, ['build', 'ended', '--agent', e.agentId]);
-      await refreshDisplay($);
+      await recordAgentEnd($, e.agentId, builderType($)).catch(
+        (error: unknown) =>
+          $.ui.log(
+            `arca could not record the end of session ${e.agentId}: ${error instanceof Error ? error.message : 'unknown error'}`,
+          ),
+      );
     }
     return completed;
   });

@@ -78,6 +78,13 @@ describe('the interview lifecycle', () => {
     };
 
     expect(resumeInterview(ticketing, stale).outcome).toBe('refused');
+    expect(
+      completeInterview(
+        ticketing,
+        { ...answeredRecord('ticketing', 'greenfield'), scriptVersion: 0 },
+        'greenfield',
+      ).outcome,
+    ).toBe('refused');
     expect(applied(redoInterview(ticketing, stale)).scriptVersion).toBe(
       ticketing.version,
     );
@@ -96,6 +103,7 @@ describe('the questions', () => {
     expect(nextQuestion(ticketing, jira.answers, 'greenfield')?.id).toBe(
       'jira-site',
     );
+    expect(jira.answers).toEqual({ tracker: 'jira' });
     expect(
       answerQuestion(
         ticketing,

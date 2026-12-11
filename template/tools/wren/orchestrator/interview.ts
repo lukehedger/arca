@@ -67,6 +67,24 @@ export const applicableQuestions = (
         question.when === undefined || gateHolds(question.when, answers, kind),
     );
 
+/** Drops each answer whose question no longer applies, such as the GitHub answers once the tracker is Jira. */
+const applicableAnswers = (
+  script: InterviewScript,
+  answers: Answers,
+  kind: ProjectKind,
+): Answers => {
+  const kept = Object.fromEntries(
+    applicableQuestions(script, answers, kind).flatMap((question) => {
+      const answer = answers[question.id];
+      return answer === undefined ? [] : [[question.id, answer]];
+    }),
+  );
+  // A dropped answer can gate another question, so drop again until nothing changes.
+  return Object.keys(kept).length === Object.keys(answers).length
+    ? kept
+    : applicableAnswers(script, kept, kind);
+};
+
 export const nextQuestion = (
   script: InterviewScript,
   answers: Answers,
@@ -97,7 +115,7 @@ export const isRequired = (
   kind: ProjectKind,
 ): boolean => script.requiredFor.includes(kind);
 
-const staleScript = (
+export const staleScript = (
   script: InterviewScript,
   record: InterviewRecord,
 ): string | undefined =>
@@ -192,7 +210,11 @@ export const answerQuestion = (
   }
   return applied({
     ...record,
-    answers: { ...record.answers, [questionId]: trimmed },
+    answers: applicableAnswers(
+      script,
+      { ...record.answers, [questionId]: trimmed },
+      kind,
+    ),
   });
 };
 
@@ -207,6 +229,8 @@ export const completeInterview = (
       `The ${record.id} interview is ${record.status}. ${hintFor(record.status, record.id)}`,
     );
   }
+  const stale = staleScript(script, record);
+  if (stale !== undefined) return refused(stale);
   const next = nextQuestion(script, record.answers, kind);
   if (next !== undefined) {
     return refused(
