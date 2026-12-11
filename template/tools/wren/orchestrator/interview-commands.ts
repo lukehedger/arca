@@ -216,10 +216,12 @@ export const finishInterview = async (
   const outcome = completeInterview(INTERVIEWS[id], record, deps.kind);
   if (outcome.outcome === 'refused') return refusal(outcome.reason);
   const root = deps.projectRootOf(cwd);
+  const written = await checkOutputs(deps, id, root);
+  if ('exitCode' in written) return written;
+  // The state mode can change an output, so the recorded hashes come after it.
   const note = await stateModeNote(deps, record, root);
   const outputs = await checkOutputs(deps, id, root);
-  if ('exitCode' in outputs)
-    return { ...outputs, text: `${outputs.text}${note}` };
+  if ('exitCode' in outputs) return outputs;
   deps.store.writeInterview(outcome.value);
   deps.store.writeOutputs(id, record.attempt, outputs);
   deps.store.log({

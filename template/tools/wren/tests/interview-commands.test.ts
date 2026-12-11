@@ -4,6 +4,7 @@ import {
   finishInterview,
   recordAnswer,
 } from '../orchestrator/interview-commands.ts';
+import { ARCHITECTURE_DECISIONS } from '../orchestrator/interviews/architecture.ts';
 import { INTERVIEWS } from '../orchestrator/interviews/index.ts';
 import type { InterviewId } from '../orchestrator/vocabulary.ts';
 import { answeredRecord } from './answers.ts';
@@ -110,6 +111,17 @@ describe('completing an interview', () => {
     expect(
       fakes.store.readOutputs('sdlc').map((output) => output.path),
     ).toEqual(['AGENTS.md', 'CONTRIBUTING.md']);
+  });
+
+  test('applies no state mode while the architecture output still holds its placeholder', async () => {
+    const fakes = createFakes('greenfield');
+    fakes.store.writeInterview(answeredRecord('architecture', 'greenfield'));
+    writeOutputs(fakes, 'architecture', ARCHITECTURE_DECISIONS);
+
+    expect(
+      (await finishInterview(fakes, 'architecture', '/work')).exitCode,
+    ).toBe(1);
+    expect(fakes.appliedModes).toEqual([]);
   });
 
   test('applies the chosen state mode to the checkout when the architecture interview completes', async () => {
