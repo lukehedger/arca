@@ -88,6 +88,46 @@ const probes: readonly Probe[] = [
     expected: 'The core is pure',
   },
   {
+    rule: 'the core accepts unchecked data',
+    directory: 'core',
+    source:
+      'export const isPresent = (input: unknown): boolean => input !== undefined;',
+    expected: 'cannot accept unknown',
+  },
+  {
+    rule: 'the core parses with Zod',
+    directory: 'core',
+    source: "import { z } from 'zod';\nexport const amount = z.number();",
+    expected: 'so it parses nothing',
+  },
+  {
+    rule: 'the core parses JSON',
+    directory: 'core',
+    source:
+      'export const read = (body: string): string => JSON.stringify(JSON.parse(body));',
+    expected: 'global variable JSON',
+  },
+  {
+    rule: 'a type parameter is a single letter',
+    directory: 'packages/gate',
+    source:
+      'export const first = <T>(values: readonly T[]): T | undefined => values[0];',
+    expected: 'This type parameter name should match',
+  },
+  {
+    rule: 'a type parameter has a T prefix',
+    directory: 'packages/gate',
+    source:
+      'export const first = <TValue>(values: readonly TValue[]): TValue | undefined =>\n  values[0];',
+    expected: 'This type parameter name should match',
+  },
+  {
+    rule: 'a file is too long to read in full',
+    directory: 'packages/store',
+    source: `export const lines = [\n${'  0,\n'.repeat(399)}];`,
+    expected: 'This file has too many lines',
+  },
+  {
     rule: 'a handler imports the core',
     directory: 'api',
     source:

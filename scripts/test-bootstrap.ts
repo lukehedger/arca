@@ -336,6 +336,33 @@ const breakagesFor = (state: State): readonly Breakage[] => [
     apply: (appRoot) => append(join(appRoot, 'core/account.ts'), 'export const decidedAt = (): number => Date.now();'),
   },
   {
+    name: 'boundary: the core accepts unchecked data',
+    files: ['core/account.ts'],
+    expected: 'cannot accept unknown',
+    apply: (appRoot) =>
+      append(join(appRoot, 'core/account.ts'), "export const isAmount = (value: unknown): boolean => typeof value === 'number';"),
+  },
+  {
+    name: 'files: a module grows too long to read in full',
+    files: ['packages/gate/account.ts'],
+    expected: 'This file has too many lines',
+    apply: (appRoot) =>
+      append(
+        join(appRoot, 'packages/gate/account.ts'),
+        Array.from({ length: 400 }, (_, line) => `export const padding${line} = ${line};`).join('\n'),
+      ),
+  },
+  {
+    name: 'naming: a type parameter is a single letter',
+    files: ['packages/schema/account.ts'],
+    expected: 'This type parameter name should match',
+    apply: (appRoot) =>
+      append(
+        join(appRoot, 'packages/schema/account.ts'),
+        'export const firstOf = <T>(values: readonly T[]): T | undefined => values[0];',
+      ),
+  },
+  {
     name: 'observability: a failed assertion is classified as an ordinary server error',
     files: ['packages/errors/classify-error.ts'],
     expected: '(fail) classifyError > classifies a failed core assertion as a 500 without its message',

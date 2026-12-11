@@ -1,0 +1,6 @@
+language js
+
+// The shell parses every value before the core sees it, so a core type never needs to admit unchecked data.
+TsUnknownType() as $unknown where {
+  register_diagnostic(span=$unknown, message="The core never sees unchecked data, so it cannot accept unknown. Parse the value at the boundary and give the core its type.", severity="error")
+}

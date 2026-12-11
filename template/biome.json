@@ -20,6 +20,12 @@
       },
       "style": {
         "noDefaultExport": "error",
+        "noExcessiveLinesPerFile": {
+          "level": "error",
+          "options": {
+            "maxLines": 400
+          }
+        },
         "noInferrableTypes": "error",
         "noNonNullAssertion": "error",
         "noParameterAssign": "error",
@@ -40,6 +46,25 @@
           }
         },
         "useImportType": "error",
+        "useNamingConvention": {
+          "level": "error",
+          "options": {
+            "conventions": [
+              {
+                "selector": {
+                  "kind": "typeParameter"
+                },
+                "match": "[A-Z][a-z][A-Za-z0-9]*"
+              },
+              {
+                "selector": {
+                  "kind": "any"
+                },
+                "match": ".*"
+              }
+            ]
+          }
+        },
         "useNodejsImportProtocol": "error"
       },
       "suspicious": {
@@ -416,6 +441,10 @@
                     "message": "The core is pure. It imports no other workspace package and no AWS library. Return a decision and let the gate do the I/O."
                   },
                   {
+                    "group": ["zod"],
+                    "message": "The core never sees unchecked data, so it parses nothing. Parse the value at the boundary and give the core its type."
+                  },
+                  {
                     "group": [
                       "../**/api/**",
                       "../**/async/**",
@@ -440,6 +469,7 @@
                   "Bun": "Bun is dev tooling only. Deployed code runs on Node.js.",
                   "Date": "The core is deterministic. Pass the time in with the command.",
                   "FinalizationRegistry": "The core is deterministic. Garbage collection timing must not reach a decision.",
+                  "JSON": "The core never sees unchecked data. Parse JSON at the boundary and give the core its type.",
                   "WeakRef": "The core is deterministic. Garbage collection timing must not reach a decision.",
                   "crypto": "The core is deterministic. Pass generated identifiers in with the command.",
                   "fetch": "The core does no I/O. Return a decision and let the gate do the I/O.",
@@ -459,6 +489,10 @@
           }
         }
       }
+    },
+    {
+      "includes": ["core/**", "!core/tests/**"],
+      "plugins": ["./tools/fitness/rules/checked-core.grit"]
     },
     {
       "includes": ["**/tests/**", "tools/**"],

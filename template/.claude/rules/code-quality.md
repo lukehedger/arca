@@ -16,6 +16,14 @@ Every abstraction has a cost and can leak. Repetition is debt with a known repay
 
 **[CONSIDER]** Defer decisions to the last responsible moment, particularly one-way doors. Ask how likely the thing is to change. Then ask how easily you could change it later.
 
+## Files
+
+**[SHOULD]** Keep each file small and about one thing. An agent loads a small file whole and keeps all of it in context. It summarises or truncates a large file and then works from part of it.
+
+**[SHOULD]** Split a file along a responsibility when it grows. Name each new file for what it holds, such as `heredoc.ts` for the heredoc parser. Never split at an arbitrary line to get under the limit.
+
+**[MUST]** Keep every TypeScript file to 400 lines or fewer. Biome fails a longer file. The limit is a ceiling. Most files stay well under it.
+
 ## Control flow and errors
 
 **[SHOULD]** Put important things at the top of a file. Branch as early as possible: check every condition in the top-level function, then call functions that do the work with few checks of their own.

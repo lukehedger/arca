@@ -1,11 +1,18 @@
 // The Claude Code mod imports this module, so it imports no Node or npm module.
+import { READ_OPERATIONS } from './aws-read-operations.ts';
 import {
-  COMMAND_SUBSTITUTION,
-  replaceShellExpansions,
+  GLOBAL_OPTIONS_WITH_VALUE,
+  WRAPPER_OPTIONS_WITH_VALUE,
+} from './options-with-value.ts';
+import {
   shellWords,
   shellWordsWithOffsets,
   splitShellCommands,
 } from './shell-command.ts';
+import {
+  COMMAND_SUBSTITUTION,
+  replaceShellExpansions,
+} from './shell-expansion.ts';
 
 type AwsCommand = {
   readonly operation: string;
@@ -15,91 +22,6 @@ type AwsCommand = {
 type AwsInvocationInspection = {
   readonly commands: readonly (AwsCommand | undefined)[];
   readonly dynamicAwsVariables: readonly string[];
-};
-
-const READ_OPERATIONS: Readonly<Record<string, readonly RegExp[]>> = {
-  apigateway: [/^get-/u],
-  appconfig: [/^(?:get-|list-)/u],
-  appconfigdata: [/^(?:get-|list-)/u],
-  cloudformation: [/^(?:describe-|detect-|get-|list-)/u],
-  cloudwatch: [
-    /^(?:describe-alarms|get-metric-data|get-metric-statistics|list-metrics)$/u,
-  ],
-  'cognito-idp': [/^(?:describe-|get-|list-)/u],
-  dynamodb: [/^(?:batch-get-item|describe-table|get-item|query)$/u],
-  events: [/^(?:describe-|list-)/u],
-  iam: [/^(?:get-|list-|simulate-)/u],
-  kms: [/^(?:describe-|get-|list-)/u],
-  lambda: [/^(?:get-|list-)/u],
-  logs: [
-    /^(?:describe-log-groups|filter-log-events|get-log-events|get-query-results|start-live-tail|start-query)$/u,
-  ],
-  s3: [/^(?:get-|list-)/u],
-  s3api: [/^(?:get-|list-)/u],
-  secretsmanager: [/^(?:describe-|list-)/u],
-  sqs: [/^(?:get-|list-)/u],
-  stepfunctions: [/^(?:describe-|get-|list-)/u],
-  sts: [/^get-caller-identity$/u],
-  xray: [/^(?:batch-get-|get-)/u],
-};
-
-const GLOBAL_OPTIONS_WITH_VALUE = new Set([
-  '--ca-bundle',
-  '--cli-binary-format',
-  '--cli-connect-timeout',
-  '--cli-read-timeout',
-  '--color',
-  '--endpoint-url',
-  '--output',
-  '--profile',
-  '--query',
-  '--region',
-]);
-
-const WRAPPER_OPTIONS_WITH_VALUE: Readonly<
-  Record<string, ReadonlySet<string>>
-> = {
-  env: new Set(['--chdir', '--split-string', '--unset', '-C', '-S', '-u']),
-  sudo: new Set([
-    '--chdir',
-    '--close-from',
-    '--group',
-    '--host',
-    '--prompt',
-    '--role',
-    '--type',
-    '--user',
-    '-C',
-    '-D',
-    '-g',
-    '-h',
-    '-p',
-    '-r',
-    '-t',
-    '-u',
-  ]),
-  timeout: new Set(['--kill-after', '--signal', '-k', '-s']),
-  xargs: new Set([
-    '--arg-file',
-    '--delimiter',
-    '--eof',
-    '--exit',
-    '--max-args',
-    '--max-chars',
-    '--max-lines',
-    '--max-procs',
-    '--process-slot-var',
-    '--replace',
-    '-E',
-    '-I',
-    '-L',
-    '-P',
-    '-a',
-    '-d',
-    '-l',
-    '-n',
-    '-s',
-  ]),
 };
 
 const BASH_DECODED_QUOTE = /\$['"]/u;

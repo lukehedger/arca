@@ -16,7 +16,7 @@ These properties let an agent verify its own work and reach near-deterministic o
 
 - **Closed layers, split by domain.** Each layer only calls the layer below. Modules are split by domain, not by technical role (controllers, services).
 - **Functional core, imperative shell.** Decisions are pure functions of state and input. I/O happens only in the shell.
-- **Schema at the boundaries.** Every input and output is parsed against a schema where it enters or leaves the system.
+- **Schema at the boundaries.** Every input and output is parsed against a schema where it enters or leaves the system. The core sees only parsed values.
 - **Negative-space programming.** Illegal states are unrepresentable and unhandled cases fail to compile. Assertions state what must never happen at run time and fail loudly when it does. `.claude/rules/typescript.md` lists the techniques.
 
 ## Core rules
@@ -90,6 +90,16 @@ Schemas define every request and response shape. They produce the compile-time t
 ### The boundary parses straight into the core's commands
 
 The schema of a command route parses each request into one of the core's commands. The command schema and the core's command type must accept the same values. Assert it beside the schema with `Assert<Same<z.infer<typeof schema>, Command>>` from the schema package, so a command on one side only fails to compile. Never widen a union to `string`, cast away exhaustiveness or add a default case that hides an unhandled member.
+
+### The core never sees unchecked data
+
+Every value reaches the core already parsed, so the core's types describe checked values and the core never checks a shape again. The shell parses each value at the boundary where it enters:
+
+- **Requests** - the handler's schema parses each request into a command.
+- **Stored state** - the store parses each event or record it reads, with the parse function that the binding of the gate for the entity passes in.
+- **External facts** - the binding parses each fact before it adds the fact to a command.
+
+The core accepts no `unknown`, imports no Zod and reads no `JSON`. Biome enforces this in `core/` outside `core/tests/`, with a GritQL plugin in `tools/fitness/rules/` for `unknown`. `.claude/rules/typescript.md` sets how to write a parse.
 
 ### The core is deterministic
 
@@ -183,6 +193,8 @@ Each row names the check that catches the anti-pattern. A row marked review has 
 | A layer calling upward or skipping the layer below                                            | Biome layer import rules                                                                                                                   |
 | State changed anywhere but through the gate and the core                                      | Biome layer import rules. Only the gate may import the store. Only the gate and the schema may import the core.                            |
 | The core calling the store or performing any other I/O                                        | Biome core rules                                                                                                                           |
+| Unchecked data in the core, such as an `unknown` parameter, a Zod parse or `JSON.parse`       | Biome core rules and the checked-core plugin. `tools/fitness/tests/lint-rules.test.ts` proves they still fail each violation.              |
+| A store read that returns data it has not parsed                                              | Type check: each DynamoDB store requires a parse function                                                                                  |
 | A clock, random value, identifier or other global read in the core                            | Biome core rules and the determinism plugin. `tools/fitness/tests/lint-rules.test.ts` proves they still fail each violation.               |
 | Events appended before the core has checked the state they produce                            | Gate unit tests                                                                                                                            |
 | A store write that lets two concurrent writers both succeed                                   | Store contract tests against the in-memory implementations                                                                                 |
@@ -201,3 +213,7 @@ Each row names the check that catches the anti-pattern. A row marked review has 
 | An assertion that a valid command can trigger, or a rejection that only a bug can trigger     | Review                                                                                                                                     |
 | An assertion failure that raises no alarm                                                     | Errors and constructs unit tests: the classification of a failed assertion and the alarm on it                                             |
 | A `src/` directory anywhere in the project                                                    | Review                                                                                                                                     |
+| A TypeScript file longer than 400 lines                                                       | Biome: `noExcessiveLinesPerFile`                                                                                                           |
+| A file that holds more than one responsibility                                                | Review                                                                                                                                     |
+| A type parameter named `T` or with a `T` prefix                                               | Biome: `useNamingConvention`                                                                                                               |
+| A type parameter with a vague name, such as `Data`                                            | Review                                                                                                                                     |

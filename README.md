@@ -22,7 +22,7 @@ arca helps you complete `DOMAIN.md` based on your domain. wren, the coding agent
 
 ## architecture
 
-The architectural framework is preserved via executable fitness functions, such as dependency rules that fail CI when a layer reaches past its neighbour, a lint that bans I/O in core/, a check that DOMAIN.md and the code use the same names, a property test for every invariant and mutation tests on the core.
+The architectural framework is preserved via executable fitness functions, such as dependency rules that fail CI when a layer reaches past its neighbour, a lint that bans I/O and unchecked data in core/, a lint that fails a file too long to read in full, a check that DOMAIN.md and the code use the same names, a property test for every invariant and mutation tests on the core.
 
 ## agent
 

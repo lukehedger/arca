@@ -7,7 +7,7 @@ export class AssertionError extends Error {
 }
 
 // A function declaration, because TypeScript only accepts an `asserts` signature on an explicitly typed function.
-export function assert(condition: unknown, message: string): asserts condition {
+export function assert(condition: boolean, message: string): asserts condition {
   if (!condition) throw new AssertionError(message);
 }
 
