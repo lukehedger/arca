@@ -188,17 +188,18 @@ const checkAutomation = async (root: string, profile: ProfileCase): Promise<void
   const settings = await readFile(join(root, appRoot, '.claude/settings.json'), 'utf8');
   const statusLine = /show-toplevel\)\/([^"\\]+)/.exec(settings)?.[1] ?? '';
   check(existsSync(join(root, statusLine)), `The status line command points at ${statusLine}, which does not exist`);
-  await checkWrenPlugin(join(root, appRoot), workflowSchemaOf(JSON.parse(settings)));
+  await checkWrenPlugin(root, workflowSchemaOf(JSON.parse(settings)));
 };
 
 // The settings enable wren from the project's own marketplace, so a session in the app root loads the worktree hooks.
-const checkWrenPlugin = async (appRoot: string, settings: Record<string, unknown>): Promise<void> => {
+// Claude Code resolves the marketplace path from the repository root, not from the folder that holds the settings.
+const checkWrenPlugin = async (root: string, settings: Record<string, unknown>): Promise<void> => {
   check(workflowSchemaOf(settings.enabledPlugins)[`wren@${NAME}`] === true, 'The Claude Code settings do not enable the wren plugin');
   const source = workflowSchemaOf(workflowSchemaOf(workflowSchemaOf(settings.extraKnownMarketplaces)[NAME]).source);
-  const marketplaceRoot = join(appRoot, typeof source.path === 'string' ? source.path : '');
-  const marketplace = workflowSchemaOf(
-    JSON.parse(await readFile(join(marketplaceRoot, '.claude-plugin/marketplace.json'), 'utf8')),
-  );
+  const marketplaceRoot = join(root, typeof source.path === 'string' ? source.path : '');
+  const manifest = join(marketplaceRoot, '.claude-plugin/marketplace.json');
+  check(existsSync(manifest), `The marketplace path resolves from the repository root to ${marketplaceRoot}, which has no marketplace.json`);
+  const marketplace = workflowSchemaOf(JSON.parse(await readFile(manifest, 'utf8')));
   check(marketplace.name === NAME, `The marketplace is named ${String(marketplace.name)}, not ${NAME}`);
   const plugins = Array.isArray(marketplace.plugins) ? marketplace.plugins.map(workflowSchemaOf) : [];
   const wren = plugins.find((plugin) => plugin.name === 'wren');
@@ -484,6 +485,15 @@ const testProfileIn = async (root: string, profile: ProfileCase): Promise<void> 
     const refused = await run(bootstrapArgs(root, profile), root);
     check(refused.exitCode !== 0 && refused.output.includes('.github/CODEOWNERS'), 'Bootstrap did not stop at the existing CODEOWNERS', refused.output);
     check(!existsSync(appRoot), 'Bootstrap wrote files before it stopped');
+  });
+
+  await step('bootstrap refuses a target below the repository root', async () => {
+    const nested = join(root, 'nested');
+    await mkdir(nested);
+    const refused = await run(bootstrapArgs(nested, profile), root);
+    check(refused.exitCode !== 0 && refused.output.includes('top level'), 'Bootstrap wrote into a directory below the repository root', refused.output);
+    check((await readdir(nested)).length === 0, 'Bootstrap wrote files before it stopped');
+    await rm(nested, { recursive: true });
   });
 
   await step('bootstrap', async () => {

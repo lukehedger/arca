@@ -7,7 +7,7 @@
     "<project>": {
       "source": {
         "source": "directory",
-        "path": "."
+        "path": "./<app-root>"
       }
     }
   },

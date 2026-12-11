@@ -1,7 +1,7 @@
 // Copies template/ into a project: resolves the project-kind blocks, fills the script placeholders and places the automation.
 // The architecture interview decides the state mode later, so the event-sourcing and crud blocks stay as written.
 // Usage: bun scripts/bootstrap.ts --target <dir> --name <project> --owner <owner> [--title <Project>] [--migration <app-dir>] [--skip-existing]
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -107,6 +107,17 @@ const fail = (message: string): never => {
   process.exit(1);
 };
 
+const repositoryRootOf = (directory: string): string | undefined => {
+  const result = Bun.spawnSync(
+    ['git', '-C', directory, 'rev-parse', '--show-toplevel'],
+    { stdout: 'pipe', stderr: 'ignore' },
+  );
+  return result.exitCode === 0 ? result.stdout.toString().trim() : undefined;
+};
+
+const nearestExisting = (path: string): string =>
+  existsSync(path) || dirname(path) === path ? path : nearestExisting(dirname(path));
+
 const listFiles = async (directory: string): Promise<string[]> => {
   const entries = await readdir(directory, { withFileTypes: true });
   const nested = await Promise.all(
@@ -151,7 +162,16 @@ const main = async (): Promise<void> => {
     appDir,
   };
 
+  // Claude Code resolves the project's marketplace path from the repository root, and the status line starts there too.
+  const isRepositoryRoot =
+    existsSync(target) && repositoryRootOf(target) === realpathSync(target);
   if (appDir === undefined) {
+    const enclosing = repositoryRootOf(nearestExisting(target));
+    if (enclosing !== undefined && !isRepositoryRoot) {
+      fail(
+        `${target} is inside the Git repository ${enclosing}. A new project must be the top level of its own repository. Run git init in ${target}, or bootstrap a migration into ${enclosing}.`,
+      );
+    }
     const entries = existsSync(target) ? await readdir(target) : [];
     const unexpected = entries.filter((entry) => entry !== '.git');
     if (unexpected.length > 0) {
@@ -161,6 +181,11 @@ const main = async (): Promise<void> => {
     }
   } else {
     if (!existsSync(target)) fail(`${target} does not exist`);
+    if (!isRepositoryRoot) {
+      fail(
+        `${target} is not the top level of a Git repository. A migration's target is the root of the existing repository.`,
+      );
+    }
     if (existsSync(join(target, appDir))) {
       fail(`${join(target, appDir)} already exists`);
     }
