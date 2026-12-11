@@ -35,6 +35,8 @@ const repository = (cwd: string | undefined): Repository => {
       'rev-parse',
       '--show-toplevel',
       '--absolute-git-dir',
+      // Without it the common dir is relative to the cwd, such as ../.git from a migration's app directory.
+      '--path-format=absolute',
       '--git-common-dir',
     ) ?? ''
   ).split('\n');
@@ -50,7 +52,7 @@ const repository = (cwd: string | undefined): Repository => {
       git(cwd, 'branch', '--show-current') ??
       git(cwd, 'rev-parse', '--short', 'HEAD'),
     worktree:
-      resolve(toplevel, commonDir) === resolve(gitDir)
+      resolve(commonDir) === resolve(gitDir)
         ? undefined
         : basename(toplevel),
   };

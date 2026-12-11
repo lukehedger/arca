@@ -188,7 +188,26 @@ const checkAutomation = async (root: string, profile: ProfileCase): Promise<void
   const settings = await readFile(join(root, appRoot, '.claude/settings.json'), 'utf8');
   const statusLine = /show-toplevel\)\/([^"\\]+)/.exec(settings)?.[1] ?? '';
   check(existsSync(join(root, statusLine)), `The status line command points at ${statusLine}, which does not exist`);
+  await checkStatusLine(join(root, appRoot), workflowSchemaOf(JSON.parse(settings)));
   await checkWrenPlugin(root, workflowSchemaOf(JSON.parse(settings)));
+};
+
+// A session in the primary checkout runs in no worktree, so the status line must not mark one, even from a migration's app directory.
+const checkStatusLine = async (appRoot: string, settings: Record<string, unknown>): Promise<void> => {
+  const command = workflowSchemaOf(settings.statusLine).command;
+  const child = Bun.spawn(['sh', '-c', typeof command === 'string' ? command : 'false'], {
+    cwd: appRoot,
+    stdin: new TextEncoder().encode(JSON.stringify({ workspace: { current_dir: appRoot } })),
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  check(exitCode === 0, 'The status line command failed in the app root', stderr);
+  check(stdout.includes('⎇') && !stdout.includes('⌥'), 'The status line marks the primary checkout as a worktree', stdout);
 };
 
 // The settings enable wren from the project's own marketplace, so a session in the app root loads the worktree hooks.
