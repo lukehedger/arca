@@ -15,6 +15,22 @@ bun install
 bun verify
 ```
 
+## Interviews and build
+
+The wren plugin runs the arca orchestrator. It records five interviews and a build plan in `.arca/arca.db`, a SQLite file in the primary checkout that every worktree shares. The band above the prompt shows the progress. `/arca` opens the detail in a pane.
+
+| Interview      | Writes                                                 |
+| -------------- | ------------------------------------------------------ |
+| `domain`       | `DOMAIN.md`                                            |
+| `architecture` | `ARCHITECTURE.md` with the state mode it chose          |
+| `ticketing`    | `.claude/skills/tickets/SKILL.md`                      |
+| `sdlc`         | `CONTRIBUTING.md` and `AGENTS.md`                      |
+| `migration`    | `docs/migration-plan.md`, `docs/parity-tests.md`       |
+
+Only a migration needs the `migration` interview. Run `/interview start <interview>` in any order. `/interview pause`, `/interview resume` and `/interview redo` stop an interview, continue it at its next unanswered question or start it again. Each interview writes its outputs in a worktree. Merge them to `main`.
+
+`/build start` refuses until every interview is complete and its outputs are on `origin/main`. It offers one ticket per step through the tickets skill. Each step then runs as a wren session in its own worktree and opens a pull request: core, shell, infra and pipelines, plus prepare-migration for a migration. A step starts once the pull requests of the steps it depends on merge. `/build` continues the plan, `/build retry <step>` runs a failed step again and `/build merged <step>` completes a step whose merge the plugin cannot see.
+
 ## Commands
 
 | Command        | Does                                                                        |

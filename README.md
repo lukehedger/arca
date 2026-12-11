@@ -6,7 +6,7 @@ architecting for agents on aws
 
 arca is based on the premise that software must be deliberately architected to fully realise the development lifecycle automation that agents make possible. Safe, minimal-interaction automation is only possible if agents can act with self-verification and near-determinism.
 
-arca packages an agent-optimised architecture as an opinionated scaffold for deployment to AWS.
+arca packages an agent-optimised architecture as an opinionated scaffold for deployment to AWS. It is an interview-driven orchestrator: a set of durable interviews records your decisions and writes the documents agents work from, then a build plan runs wren sessions that build the project from them.
 
 You can point Claude Code at arca to build your own coding assistants on an architecture they'll love.
 
@@ -18,7 +18,33 @@ Open Claude Code in your project directory and paste:
 Bootstrap this project with arca: clone https://github.com/lukehedger/arca to a temporary directory and follow its CLAUDE.md.
 ```
 
-arca helps you complete `DOMAIN.md` based on your domain. wren, the coding agent, builds the core and shell of your application based on `ARCHITECTURE.md`.
+Bootstrap asks four questions: new project or migration, the directory for a migration, the project name and the owner of the rules files. It copies the template, installs it and verifies it. Every other decision belongs to an interview.
+
+## interviews
+
+Open Claude Code in the new project and run `/interview start <interview>`. Complete the interviews in any order. Each one has a versioned script of questions. An answer can decide which later questions apply, such as the Jira questions after the team picks Jira. Each confirmed answer is recorded in `.arca/arca.db`, a SQLite file every worktree shares, so an interview survives a restart. `/interview pause` stops one, `/interview resume` continues it at its next unanswered question and `/interview redo` starts it again and writes its outputs again.
+
+| Interview      | Agrees                                                                           | Writes                                                      |
+| -------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `domain`       | the ubiquitous language, the data model, the lifecycle and the invariants        | `DOMAIN.md`                                                 |
+| `architecture` | event sourcing or CRUD, the synchronous and asynchronous flows and AWS decisions | `ARCHITECTURE.md` without the state mode it did not choose      |
+| `ticketing`    | GitHub issues or Jira with the shape of every ticket                             | `.claude/skills/tickets/SKILL.md`                           |
+| `sdlc`         | branches, reviews, checks, environments, approvals and what agents may do        | `CONTRIBUTING.md` and `AGENTS.md`                           |
+| `migration`    | the assessment, the traffic shift, the data movement and the parity scope        | `docs/migration-plan.md` and `docs/parity-tests.md`         |
+
+A greenfield project skips the `migration` interview. An interview completes only once its outputs exist with every placeholder filled. The band above the prompt shows the progress. `/arca` opens the detail.
+
+## build
+
+`/build start` refuses until every interview is complete and its outputs are on `origin/main`. It then offers one ticket per build step through the tickets skill. It runs each step as a wren session in its own worktree from `origin/main`:
+
+1. **Build core** from `DOMAIN.md`.
+2. **Build shell**: the handlers, the gate bindings and the store, plus the routing config for a migration.
+3. **Build infra**: the stack and its constructs.
+4. **Build pipelines** from `CONTRIBUTING.md`, including dependency updates.
+5. **Prepare migration**, for a migration only: a behaviour catalogue that gives each observable behaviour of the previous implementation its inputs, outputs, side effects and the parity test that pins it. It adds a characterisation test for each one.
+
+Each session verifies its work, opens a pull request with auto-merge and reports back to the orchestrator. A step starts once the pull requests of its dependencies merge: shell after core, infra after shell and pipelines after infra. A migration's shell also waits for the behaviour catalogue. A step whose session stops without a report fails. `/build retry <step>` runs it again.
 
 ## architecture
 
@@ -40,6 +66,7 @@ The architectural framework is preserved via executable fitness functions, such 
 wren is the coding agent for every task, named after the architect Christopher Wren. Opus 5.5 high.
 
 - `/ship` command - opens a pull request with auto-merge enabled, then addresses review comments and failed checks until it is clean.
+- `/interview`, `/build` and `/arca` commands - the orchestrator above, with a progress band and pane
 - Worktree isolation
 - Permission guards
 - Status line - built-in agent status line showing model, effort, context used, cache hit rate, branch and worktree.
@@ -70,6 +97,6 @@ As part of the migration plan, the agent can perform an assessment of your curre
 
 arca can be extended to bundle your org's standards and tools. Just fork it and get your agent to extend with things like:
 
-- skill to read and write jira tickets
+- an interview for an org standard, as a script in `template/tools/wren/orchestrator/interviews/`
 - integrate with internal model gateway
 - support for agents other than Claude Code

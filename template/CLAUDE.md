@@ -20,6 +20,12 @@ The one exception is `.github/`. GitHub reads workflows and CODEOWNERS only at t
 
 **[MUST]** Read [ARCHITECTURE.md](ARCHITECTURE.md) before you design or implement a non-trivial change. It defines the core rules, the AWS strategy and the anti-patterns. If a change genuinely needs a rule to change, update ARCHITECTURE.md in the same change and give the reason.
 
+## Interviews and build
+
+The wren plugin runs the arca orchestrator. `README.md` describes its commands. When the orchestrator gives you an interview brief, follow it: ask one question at a time, record each confirmed answer with its tool and write the outputs in a worktree. Never edit `.arca/` by hand.
+
+**[MUST]** Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) once the `sdlc` interview has written them.
+
 ## Dependencies
 
 **[MUST]** Define the exact version of every third-party dependency in the root `package.json` `catalog`. Use `catalog:` in workspace manifests and `workspace:*` for a dependency on another workspace package. Never put a version, range or tag directly in a workspace manifest.
