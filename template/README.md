@@ -34,19 +34,19 @@ The wren plugin refuses destructive Git and file commands, such as a force push 
 
 ## Layout
 
-| Directory   | Holds                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------------- |
-| `api/`      | Thin Lambda handlers behind API Gateway, one directory per resource and one file per route  |
-| `async/`    | Handlers for durable functions, queues, schedules and streams                               |
-| `core/`     | The functional core: state, transitions and domain rules                                    |
-| `packages/` | The shell layers and shared libraries, one workspace package each                           |
-| `infra/`    | The CDK app and stack                                                                       |
-| `tools/`    | The fitness functions, the status line and the wren plugin                                  |
-| `docs/`     | Strategy documents                                                                          |
+| Directory   | Holds                                                                   |
+| ----------- | ----------------------------------------------------------------------- |
+| `core/`     | The functional core: state, transitions and domain rules                |
+| `packages/` | The boundary around the core: schema, gate, store, errors and telemetry |
+| `tools/`    | The fitness functions, the status line and the wren plugin              |
+| `docs/`     | Strategy documents                                                      |
+
+The shell adds `api/`, `async/` and `infra/` when it first needs them. [ARCHITECTURE.md](ARCHITECTURE.md) sets what each one holds.
 
 ## Documents
 
 - [DOMAIN.md](DOMAIN.md) defines the domain model: its language, statuses, transitions and invariants.
 - [ARCHITECTURE.md](ARCHITECTURE.md) defines where the code lives, how it runs and the anti-patterns each check catches.
 - [docs/correctness-strategy.md](docs/correctness-strategy.md) lists each check and what it proves.
+- [docs/fitness-functions.md](docs/fitness-functions.md) lists the fitness functions and says how to add one.
 - [CLAUDE.md](CLAUDE.md) holds the instructions for coding agents.

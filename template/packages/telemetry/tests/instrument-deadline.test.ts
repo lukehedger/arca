@@ -7,15 +7,15 @@ import {
   type Server,
 } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { APIGatewayProxyResult, Context } from 'aws-lambda';
+import type { Context } from 'aws-lambda';
 import { instrument } from '../index.ts';
 import { fakeTelemetry } from './fake-telemetry.ts';
 import {
-  apiEvent,
   lambdaContext,
   neverReturns,
-  respond,
+  orderEvent,
   sleep,
+  succeed,
 } from './invocation.ts';
 
 // Bun can collect a channel that has subscribers, which drops the subscription, so the test holds the channels it publishes on.
@@ -54,7 +54,7 @@ describe('instrument with a deadline margin', () => {
   test('writes the wide event before the Lambda deadline, naming the call still open', async () => {
     const port = await listenSilently();
     const fake = fakeTelemetry();
-    const handler = async (): Promise<APIGatewayProxyResult> => {
+    const handler = async (): Promise<string> => {
       hungRequest = request(
         `http://127.0.0.1:${port}/configuration?session_token=secret`,
         {
@@ -68,8 +68,9 @@ describe('instrument with a deadline margin', () => {
     };
 
     void instrument(fake.telemetry, handler, {
+      route: 'expire-orders',
       deadlineMarginMs: DEADLINE_MARGIN_MS,
-    })(apiEvent(), nearDeadline());
+    })(orderEvent, nearDeadline());
     await sleep(150);
 
     expect(fake.events).toHaveLength(1);
@@ -93,7 +94,7 @@ describe('instrument with a deadline margin', () => {
 
   test('names an open fetch and leaves out the ones that finished', async () => {
     const fake = fakeTelemetry();
-    const handler = async (): Promise<APIGatewayProxyResult> => {
+    const handler = async (): Promise<string> => {
       const token = {
         origin: 'https://partner.example.com',
         method: 'POST',
@@ -111,8 +112,9 @@ describe('instrument with a deadline margin', () => {
     };
 
     void instrument(fake.telemetry, handler, {
+      route: 'expire-orders',
       deadlineMarginMs: DEADLINE_MARGIN_MS,
-    })(apiEvent(), nearDeadline());
+    })(orderEvent, nearDeadline());
     await sleep(150);
 
     expect(fake.events[0]?.keys.open_calls).toEqual([
@@ -127,14 +129,15 @@ describe('instrument with a deadline margin', () => {
 
   test('writes one wide event when the handler returns after the deadline event', async () => {
     const fake = fakeTelemetry();
-    const handler = async (): Promise<APIGatewayProxyResult> => {
+    const handler = async (): Promise<string> => {
       await sleep(150);
-      return { statusCode: 200, body: '{}' };
+      return 'done';
     };
 
     await instrument(fake.telemetry, handler, {
+      route: 'expire-orders',
       deadlineMarginMs: DEADLINE_MARGIN_MS,
-    })(apiEvent(), nearDeadline());
+    })(orderEvent, nearDeadline());
 
     expect(fake.events).toHaveLength(1);
     expect(fake.events[0]?.level).toBe('error');
@@ -143,9 +146,10 @@ describe('instrument with a deadline margin', () => {
   test('writes the usual wide event when the handler returns in time', async () => {
     const fake = fakeTelemetry();
 
-    await instrument(fake.telemetry, respond(200), {
+    await instrument(fake.telemetry, succeed, {
+      route: 'expire-orders',
       deadlineMarginMs: DEADLINE_MARGIN_MS,
-    })(apiEvent(), nearDeadline());
+    })(orderEvent, nearDeadline());
     await sleep(150);
 
     expect(fake.events).toHaveLength(1);

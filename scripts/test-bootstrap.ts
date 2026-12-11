@@ -1,4 +1,4 @@
-// The acceptance test for arca. Bootstraps every profile, verifies the fresh copy, lays the account example over it,
+// The acceptance test for arca. Bootstraps every profile, verifies the fresh copy, lays the account fixture over it,
 // verifies it again, then proves that deliberate architecture, domain and concurrency breakages fail the checks.
 // Usage: bun scripts/test-bootstrap.ts [--profile <id>] [--keep]
 import { existsSync } from 'node:fs';
@@ -16,7 +16,7 @@ import { parseArgs } from 'node:util';
 import { type Profile, renderFile, SCRIPT_PLACEHOLDERS, type State } from './bootstrap.ts';
 
 const BOOTSTRAP = join(import.meta.dirname, 'bootstrap.ts');
-const EXAMPLES = join(import.meta.dirname, '../examples');
+const FIXTURES = join(import.meta.dirname, 'fixtures');
 const NAME = 'sample';
 const OWNER = '@org/team';
 const APP_DIR = 'next';
@@ -73,7 +73,7 @@ const listFiles = async (directory: string): Promise<string[]> => {
   const entries = await readdir(directory, { withFileTypes: true });
   const nested = await Promise.all(
     entries.map(async (entry) => {
-      if (['node_modules', '.git', '.turbo', 'cdk.out', '.stryker-tmp'].includes(entry.name)) return [];
+      if (['node_modules', '.git', '.turbo', '.stryker-tmp'].includes(entry.name)) return [];
       const path = join(directory, entry.name);
       return entry.isDirectory() ? listFiles(path) : [path];
     }),
@@ -81,9 +81,9 @@ const listFiles = async (directory: string): Promise<string[]> => {
   return nested.flat();
 };
 
-// Lays an example over a bootstrapped project. The example replaces any file it also holds.
-const applyExample = async (name: string, appRoot: string, profile: Profile): Promise<void> => {
-  const source = join(EXAMPLES, name);
+// Lays a fixture over a bootstrapped project. The fixture replaces any file it also holds.
+const applyFixture = async (name: string, appRoot: string, profile: Profile): Promise<void> => {
+  const source = join(FIXTURES, name);
   for (const path of await listFiles(source)) {
     const file = relative(source, path);
     if (file === 'README.md') continue;
@@ -264,44 +264,13 @@ const breakagesFor = (state: State): readonly Breakage[] => [
       ),
   },
   {
-    name: 'architecture: a handler imports the store',
-    files: ['api/accounts/execute-command.ts'],
-    expected: 'A handler declares its route with createApiHandler',
-    apply: (appRoot) =>
-      append(
-        join(appRoot, 'api/accounts/execute-command.ts'),
-        `import type { createDocumentClient } from '@${NAME}/store';\nexport type Leaked = typeof createDocumentClient;`,
-      ),
-  },
-  {
-    name: 'architecture: a handler maps errors by hand instead of through the factory',
-    files: ['api/accounts/read-account.ts'],
-    expected: 'A handler declares its route with createApiHandler',
-    apply: (appRoot) =>
-      append(
-        join(appRoot, 'api/accounts/read-account.ts'),
-        `import type { mapErrorToResponse } from '@${NAME}/errors';\nexport type Leaked = typeof mapErrorToResponse;`,
-      ),
-  },
-  {
-    name: 'boundary: a response leaves without passing its schema',
-    files: ['packages/http/api-handler.ts'],
-    expected: '(fail) createApiHandler > answers 500 as a failed assertion when the response breaks its schema',
-    apply: (appRoot) =>
-      edit(
-        join(appRoot, 'packages/http/api-handler.ts'),
-        'const body = route.response.safeParse(route.respond(result, input));',
-        'const body = { success: true as const, data: route.respond(result, input) };',
-      ),
-  },
-  {
     name: 'architecture: the core imports the store',
     files: ['core/account.ts'],
     expected: 'The core is pure',
     apply: (appRoot) =>
       append(
         join(appRoot, 'core/account.ts'),
-        `import type { createDocumentClient } from '@${NAME}/store';\nexport type Leaked = typeof createDocumentClient;`,
+        `import * as store from '@${NAME}/store';\nexport const leaked = store;`,
       ),
   },
   {
@@ -310,13 +279,6 @@ const breakagesFor = (state: State): readonly Breakage[] => [
     expected: 'error file="packages/schema/account.ts"',
     apply: (appRoot) =>
       edit(join(appRoot, 'packages/schema/account.ts'), "  z.strictObject({ type: z.literal('close_account') }),\n", ''),
-  },
-  {
-    name: 'infrastructure: the stack names a resource after its account',
-    files: ['infra/stack.ts'],
-    expected: '(fail) AppStack > synthesises the same template in every account',
-    apply: (appRoot) =>
-      edit(join(appRoot, 'infra/stack.ts'), `tableName: '${NAME}-state'`, 'tableName: `${this.account}-state`'),
   },
   {
     name: 'determinism: the core calls Math.random',
@@ -344,11 +306,11 @@ const breakagesFor = (state: State): readonly Breakage[] => [
   },
   {
     name: 'files: a module grows too long to read in full',
-    files: ['packages/gate/account.ts'],
+    files: ['packages/schema/account.ts'],
     expected: 'File has too many lines',
     apply: (appRoot) =>
       append(
-        join(appRoot, 'packages/gate/account.ts'),
+        join(appRoot, 'packages/schema/account.ts'),
         Array.from({ length: 400 }, (_, line) => `export const padding${line} = ${line};`).join('\n'),
       ),
   },
@@ -365,20 +327,13 @@ const breakagesFor = (state: State): readonly Breakage[] => [
   {
     name: 'observability: a failed assertion is classified as an ordinary server error',
     files: ['packages/errors/classify-error.ts'],
-    expected: '(fail) classifyError > classifies a failed core assertion as a 500 without its message',
+    expected: '(fail) classifyError > classifies a failed core assertion as assertion_failed',
     apply: (appRoot) =>
       edit(
         join(appRoot, 'packages/errors/classify-error.ts'),
         "  if (isAssertionFailure(error)) return 'assertion_failed';\n",
         '',
       ),
-  },
-  {
-    name: 'observability: a failed assertion raises no alarm',
-    files: ['packages/constructs/monitoring.ts'],
-    expected: '(fail) Monitoring > notifies the topic when the composite error alarm changes state',
-    apply: (appRoot) =>
-      edit(join(appRoot, 'packages/constructs/monitoring.ts'), '        this.assertionFailedAlarm,\n', ''),
   },
   {
     name: 'domain: DOMAIN.md names an invariant the vocabulary lacks',
@@ -474,29 +429,6 @@ const proveBreakageFails = async (appRoot: string, breakage: Breakage): Promise<
   }
 };
 
-const synthEnvironments = async (appRoot: string): Promise<void> => {
-  const outdir = await mkdtemp(join(tmpdir(), 'arca-synth-'));
-  const accounts = [
-    { account: '123456789012', region: 'eu-west-1' },
-    { account: '210987654321', region: 'eu-west-1' },
-  ];
-  const templates = [];
-  for (const { account, region } of accounts) {
-    await mustPass(`Synthesising ${account}`, ['bun', 'app.ts'], join(appRoot, 'infra'), {
-      CDK_OUTDIR: join(outdir, account),
-      CDK_DEFAULT_ACCOUNT: account,
-      CDK_DEFAULT_REGION: region,
-      DELETION_PROTECTION: 'false',
-    });
-    const template = join(outdir, account, `${NAME}.template.json`);
-    check(existsSync(template), `Account ${account} did not synthesise the stack ${NAME}`);
-    templates.push(await readFile(template, 'utf8'));
-  }
-  check(templates[0]?.includes(`${NAME}-state`) === true, `The stack does not name its table ${NAME}-state`);
-  check(templates[0] === templates[1], 'The stack synthesises a different template in another account');
-  await rm(outdir, { recursive: true, force: true });
-};
-
 const step = async (label: string, work: () => Promise<void>): Promise<void> => {
   const started = performance.now();
   await work();
@@ -553,14 +485,12 @@ const testProfileIn = async (root: string, profile: ProfileCase): Promise<void> 
     await mustPass('bun run test:mod', ['bun', 'run', 'test:mod'], join(appRoot, 'tools/wren'));
   });
 
-  await step('account example verifies and kills its mutants', async () => {
-    await applyExample('account', appRoot, config);
+  await step('account fixture verifies and kills its mutants', async () => {
+    await applyFixture('account', appRoot, config);
     await mustPass('bun install', ['bun', 'install'], appRoot);
     await mustPass('bun verify', ['bun', 'verify'], appRoot);
     await mustPass('bun mutation', ['bun', 'mutation'], appRoot);
   });
-
-  await step('every account synthesises the same stack', () => synthEnvironments(appRoot));
 
   for (const breakage of breakagesFor(profile.state)) {
     await step(`fails: ${breakage.name}`, () => proveBreakageFails(appRoot, breakage));

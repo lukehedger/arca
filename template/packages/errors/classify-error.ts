@@ -12,69 +12,47 @@ export type ErrorOutcome =
   | 'timeout'
   | 'assertion_failed';
 
+// The code is safe to show a caller. A transport, such as an HTTP handler, maps it to its own response.
 export type ErrorClassification = {
-  readonly statusCode: number;
   readonly code: string;
-  readonly message: string;
   readonly outcome: ErrorOutcome;
 };
 
-// The single source of truth for the error taxonomy. Every public message is safe to return to the caller.
+// The single source of truth for the error taxonomy, so every entry point records the same outcome for the same failure.
 export const classifyError = (error: unknown): ErrorClassification => {
-  // The issues stay on the error for the wide event. Returning them would tell a caller the expected request format.
-  if (error instanceof ValidationError) {
-    return publicError(error, 400, 'ValidationError', error.message);
-  }
-
-  if (error instanceof NotFoundError) {
-    return publicError(error, 404, 'NotFound', error.message);
-  }
-
-  if (error instanceof ConflictError) {
-    return publicError(error, 409, 'Conflict', error.message);
-  }
-
-  if (error instanceof DecisionRejectedError) {
-    return publicError(error, 422, error.code, error.message);
-  }
-
+  if (error instanceof ValidationError) return clientError('ValidationError');
+  if (error instanceof NotFoundError) return clientError('NotFound');
+  if (error instanceof ConflictError) return clientError('Conflict');
+  if (error instanceof DecisionRejectedError) return clientError(error.code);
   if (error instanceof IntegrationError) {
-    return publicError(
-      error,
-      502,
-      'IntegrationFailure',
-      'Upstream request failed',
-    );
+    return { code: 'IntegrationFailure', outcome: faultOf(error) };
   }
 
-  return publicError(error, 500, 'InternalError', 'Unexpected error');
+  return { code: 'InternalError', outcome: faultOf(error) };
 };
 
-const publicError = (
-  error: unknown,
-  statusCode: number,
-  code: string,
-  message: string,
-): ErrorClassification => ({
-  statusCode,
+const clientError = (code: string): ErrorClassification => ({
   code,
-  message,
-  outcome: outcomeOf(error, statusCode),
+  outcome: 'client_error',
 });
 
 // Matched by name because this leaf cannot import the core. Node's assert module throws the same name, which is also a broken assumption.
 export const isAssertionFailure = (error: unknown): boolean =>
   error instanceof Error && error.name === 'AssertionError';
 
-const outcomeOf = (error: unknown, statusCode: number): ErrorOutcome => {
+const faultOf = (error: unknown): ErrorOutcome => {
   if (isAssertionFailure(error)) return 'assertion_failed';
   if (isTimeout(error)) return 'timeout';
-  return statusCode < 500 ? 'client_error' : 'server_error';
+  return 'server_error';
 };
+
+const TIMEOUT_PATTERN =
+  /\b(timeout|timed out|etimedout|econnaborted|socket hang up|abort(ed)?)\b/i;
 
 const isTimeout = (error: unknown): boolean => {
   if (!(error instanceof Error)) return false;
   if (error.name === 'TimeoutError' || error.name === 'AbortError') return true;
+  if (TIMEOUT_PATTERN.test(error.message)) return true;
 
   return isTimeout(error.cause);
 };

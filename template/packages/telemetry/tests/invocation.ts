@@ -1,57 +1,8 @@
-import type {
-  APIGatewayProxyEvent,
-  APIGatewayProxyResult,
-  Context,
-} from 'aws-lambda';
+import type { Context } from 'aws-lambda';
 
-export const apiEvent = (
-  overrides: {
-    readonly claims?: Readonly<Record<string, unknown>>;
-    readonly headers?: Readonly<Record<string, string>>;
-  } = {},
-): APIGatewayProxyEvent => ({
-  resource: '/orders/{id}',
-  path: '/orders/order-1',
-  httpMethod: 'POST',
-  body: '{}',
-  headers: { ...overrides.headers },
-  multiValueHeaders: {},
-  isBase64Encoded: false,
-  pathParameters: { id: 'order-1' },
-  queryStringParameters: null,
-  multiValueQueryStringParameters: null,
-  stageVariables: null,
-  requestContext: {
-    accountId: '123456789012',
-    apiId: 'api',
-    authorizer: { claims: overrides.claims ?? { client_id: 'client-1' } },
-    protocol: 'HTTP/1.1',
-    httpMethod: 'POST',
-    identity: {
-      accessKey: null,
-      accountId: null,
-      apiKey: null,
-      apiKeyId: null,
-      caller: null,
-      clientCert: null,
-      cognitoAuthenticationProvider: null,
-      cognitoAuthenticationType: null,
-      cognitoIdentityId: null,
-      cognitoIdentityPoolId: null,
-      principalOrgId: null,
-      sourceIp: '127.0.0.1',
-      user: null,
-      userAgent: null,
-      userArn: null,
-    },
-    path: '/orders/order-1',
-    stage: 'test',
-    requestId: 'gateway-request-1',
-    requestTimeEpoch: 1_700_000_000_000,
-    resourceId: 'resource',
-    resourcePath: '/orders/{id}',
-  },
-});
+export type OrderEvent = { readonly orderId: string };
+
+export const orderEvent: OrderEvent = { orderId: 'order-1' };
 
 export const lambdaContext = (remainingMs = 30_000): Context => ({
   callbackWaitsForEmptyEventLoop: false,
@@ -68,11 +19,7 @@ export const lambdaContext = (remainingMs = 30_000): Context => ({
   succeed: () => {},
 });
 
-export const respond =
-  (statusCode: number) => async (): Promise<APIGatewayProxyResult> => ({
-    statusCode,
-    body: '{}',
-  });
+export const succeed = async (): Promise<string> => 'done';
 
 export const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));

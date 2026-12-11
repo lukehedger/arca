@@ -135,65 +135,24 @@ const probes: readonly Probe[] = [
     expected: 'Declare fast-check in the nearest package.json',
   },
   {
-    rule: 'a handler imports the core',
-    directory: 'api',
+    rule: 'a package imports another package by its path',
+    directory: 'packages/gate',
     source:
-      "import { vocabulary } from '@<project>/core';\nexport const names = vocabulary;",
-    expected: 'A handler declares its route with createApiHandler',
-  },
-  {
-    rule: 'a handler imports the store',
-    directory: 'api',
-    source:
-      "import { createDocumentClient } from '@<project>/store';\nexport const client = createDocumentClient;",
-    expected: 'A handler declares its route with createApiHandler',
-  },
-  {
-    rule: 'a handler calls an AWS SDK',
-    directory: 'api',
-    source:
-      "import { DynamoDBClient } from '@aws-sdk/client-dynamodb';\nexport const client = new DynamoDBClient({});",
-    expected: 'A handler declares its route with createApiHandler',
-  },
-  {
-    rule: 'a handler maps errors by hand',
-    directory: 'api',
-    source:
-      "import { mapErrorToResponse } from '@<project>/errors';\nexport const map = mapErrorToResponse;",
-    expected: 'A handler declares its route with createApiHandler',
-  },
-  {
-    rule: 'an async handler imports the store',
-    directory: 'async',
-    source:
-      "import { createDocumentClient } from '@<project>/store';\nexport const client = createDocumentClient;",
-    expected: 'A handler parses the request into a command',
-  },
-  {
-    rule: 'a handler imports a package by its path',
-    directory: 'api',
-    source:
-      "import { jsonBody } from '../../packages/schema/index.ts';\nexport const body = jsonBody;",
+      "import { vocabulary } from '../../core/index.ts';\nexport const names = vocabulary;",
     expected: 'Import another workspace package by its name',
   },
   {
     rule: 'deployed code uses Bun',
-    directory: 'api',
+    directory: 'packages/gate',
     source: "export const file = (): unknown => Bun.file('x');",
     expected: "Unexpected use of 'Bun'",
   },
   {
-    rule: 'the gate parses requests',
+    rule: 'the gate parses input',
     directory: 'packages/gate',
     source:
-      "import { jsonBody } from '@<project>/schema';\nexport const body = jsonBody;",
+      "import type { Same } from '@<project>/schema';\nexport type Check = Same<1, 1>;",
     expected: 'The gate loads state from the store',
-  },
-  {
-    rule: 'the HTTP package calls the gate',
-    directory: 'packages/http',
-    source: "import * as gate from '@<project>/gate';\nexport const all = gate;",
-    expected: 'The HTTP package turns a route declaration into a handler',
   },
   {
     rule: 'the store imports the core',
@@ -206,14 +165,14 @@ const probes: readonly Probe[] = [
     rule: 'the schema imports the store',
     directory: 'packages/schema',
     source:
-      "import { createDocumentClient } from '@<project>/store';\nexport const client = createDocumentClient;",
+      "import type { EventLog } from '@<project>/store';\nexport type Log = EventLog<never>;",
     expected: "The schema parses data at the boundary into the core's types",
   },
   {
     rule: 'a leaf package imports another package',
     directory: 'packages/errors',
     source:
-      "import { jsonBody } from '@<project>/schema';\nexport const body = jsonBody;",
+      "import type { Same } from '@<project>/schema';\nexport type Check = Same<1, 1>;",
     expected: 'This package is a leaf',
   },
 ];

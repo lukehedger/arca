@@ -51,114 +51,6 @@
   },
   "overrides": [
     {
-      "files": ["api/**"],
-      "excludeFiles": ["api/**/tests/**"],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "group": [
-                  "@<project>/*",
-                  "!@<project>/schema",
-                  "!@<project>/gate",
-                  "!@<project>/http",
-                  "!@<project>/telemetry",
-                  "@aws-sdk/*"
-                ],
-                "message": "A handler declares its route with createApiHandler, which parses the request, calls the gate and maps the result. Move any other logic down a layer."
-              },
-              {
-                "group": [
-                  "../**/api/**",
-                  "../**/async/**",
-                  "../**/core/**",
-                  "../**/infra/**",
-                  "../**/packages/**",
-                  "../**/tools/**"
-                ],
-                "message": "Import another workspace package by its name so the layer rules apply."
-              },
-              {
-                "group": ["bun", "bun:*", "!bun:test"],
-                "message": "Bun is dev tooling only. Deployed code runs on Node.js."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["async/**", "api/**/tests/**"],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "group": [
-                  "@<project>/*",
-                  "!@<project>/schema",
-                  "!@<project>/gate",
-                  "!@<project>/telemetry",
-                  "@aws-sdk/*",
-                  "!@<project>/errors"
-                ],
-                "message": "A handler parses the request into a command, passes it to the gate and maps the result. Move any other logic down a layer."
-              },
-              {
-                "group": [
-                  "../**/api/**",
-                  "../**/async/**",
-                  "../**/core/**",
-                  "../**/infra/**",
-                  "../**/packages/**",
-                  "../**/tools/**"
-                ],
-                "message": "Import another workspace package by its name so the layer rules apply."
-              },
-              {
-                "group": ["bun", "bun:*", "!bun:test"],
-                "message": "Bun is dev tooling only. Deployed code runs on Node.js."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["packages/http/**"],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "group": ["@<project>/*", "!@<project>/errors", "!@<project>/telemetry"],
-                "message": "The HTTP package turns a route declaration into a handler. It maps errors and knows nothing of the gate, the store or the core."
-              },
-              {
-                "group": [
-                  "../**/api/**",
-                  "../**/async/**",
-                  "../**/core/**",
-                  "../**/infra/**",
-                  "../**/packages/**",
-                  "../**/tools/**"
-                ],
-                "message": "Import another workspace package by its name so the layer rules apply."
-              },
-              {
-                "group": ["bun", "bun:*", "!bun:test"],
-                "message": "Bun is dev tooling only. Deployed code runs on Node.js."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
       "files": ["packages/gate/**"],
       "rules": {
         "no-restricted-imports": [
@@ -177,10 +69,7 @@
               },
               {
                 "group": [
-                  "../**/api/**",
-                  "../**/async/**",
                   "../**/core/**",
-                  "../**/infra/**",
                   "../**/packages/**",
                   "../**/tools/**"
                 ],
@@ -208,10 +97,7 @@
               },
               {
                 "group": [
-                  "../**/api/**",
-                  "../**/async/**",
                   "../**/core/**",
-                  "../**/infra/**",
                   "../**/packages/**",
                   "../**/tools/**"
                 ],
@@ -239,10 +125,7 @@
               },
               {
                 "group": [
-                  "../**/api/**",
-                  "../**/async/**",
                   "../**/core/**",
-                  "../**/infra/**",
                   "../**/packages/**",
                   "../**/tools/**"
                 ],
@@ -270,10 +153,7 @@
               },
               {
                 "group": [
-                  "../**/api/**",
-                  "../**/async/**",
                   "../**/core/**",
-                  "../**/infra/**",
                   "../**/packages/**",
                   "../**/tools/**"
                 ],
@@ -301,10 +181,7 @@
               },
               {
                 "group": [
-                  "../**/api/**",
-                  "../**/async/**",
                   "../**/core/**",
-                  "../**/infra/**",
                   "../**/packages/**",
                   "../**/tools/**"
                 ],
@@ -320,8 +197,7 @@
       }
     },
     {
-      "files": ["api/**", "async/**", "packages/**"],
-      "excludeFiles": ["packages/constructs/**"],
+      "files": ["packages/**"],
       "rules": {
         "no-restricted-globals": [
           "error",
@@ -354,10 +230,7 @@
               },
               {
                 "group": [
-                  "../**/api/**",
-                  "../**/async/**",
                   "../**/core/**",
-                  "../**/infra/**",
                   "../**/packages/**",
                   "../**/tools/**"
                 ],

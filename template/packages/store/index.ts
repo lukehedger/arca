@@ -1,4 +1,3 @@
-export { createDocumentClient } from './client.ts';
 // if: event-sourcing
 export type {
   Append,
@@ -9,11 +8,6 @@ export type {
   StoredEvent,
 } from './event-sourcing.ts';
 export { createInMemoryEventLog } from './event-sourcing.ts';
-export type {
-  DynamoDbEventLogDeps,
-  EventLogClient,
-} from './event-sourcing-dynamodb.ts';
-export { createDynamoDbEventLog } from './event-sourcing-dynamodb.ts';
 // if: crud
 export type {
   ExpectedRecord,
@@ -24,9 +18,4 @@ export type {
   WriteResult,
 } from './crud.ts';
 export { createInMemoryRecordStore } from './crud.ts';
-export type {
-  DynamoDbRecordStoreDeps,
-  RecordStoreClient,
-} from './crud-dynamodb.ts';
-export { createDynamoDbRecordStore } from './crud-dynamodb.ts';
 // end

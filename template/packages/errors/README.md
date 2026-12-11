@@ -1,34 +1,33 @@
 # @<project>/errors
 
-One error class per kind of failure and the one place that maps them to API responses. This package is a leaf: it imports no other workspace package.
+One error class per kind of failure and the one place that classifies them. This package is a leaf: it imports no other workspace package.
 
 ## Public API
 
-- `ValidationError(issues)` - the request failed its schema. 400. Takes Zod issues as they are and keeps them on the error for telemetry. The response never includes them, because they would tell a caller the expected request format.
-- `NotFoundError(message)` - the requested entity does not exist. 404.
-- `ConflictError(message)` - another write changed the state after the gate read it, so nothing was persisted. 409. The caller may retry.
-- `DecisionRejectedError(code, message)` - the core rejected the command. 422 with the rejection code.
-- `IntegrationError(integration, options)` - an external system failed. 502. The public message never names the integration or the cause.
-- `classifyError(error)` - the status, public code, public message and telemetry `outcome` (`client_error`, `server_error`, `timeout` or `assertion_failed`) for any thrown value. Anything unrecognised is a 500 with a generic message. A failed core assertion is a 500 with the same generic message and the `assertion_failed` outcome.
+- `ValidationError(issues)` - an input failed its schema. Takes Zod issues as they are and keeps them on the error for telemetry. Never return them to a caller, because they tell the caller the expected input format.
+- `NotFoundError(message)` - the requested entity does not exist.
+- `ConflictError(message)` - another write changed the state after the gate read it, so nothing was persisted. The caller may retry.
+- `DecisionRejectedError(code, message)` - the core rejected the command. The code is the invariant the command would break.
+- `IntegrationError(integration, options)` - an external system failed.
+- `classifyError(error)` - the public `code` and the telemetry `outcome` (`client_error`, `server_error`, `timeout` or `assertion_failed`) for any thrown value. Anything unrecognised is an `InternalError` server error. A failed core assertion is an `InternalError` with the `assertion_failed` outcome. A transport maps the code to its own response, such as an HTTP status.
 - `isAssertionFailure(error)` - whether the value is an `AssertionError`. It matches the name, because this leaf cannot import the core.
-- `mapErrorToResponse(error, errorId)` - an `APIGatewayProxyResult`-shaped JSON response built from `classifyError`.
-- `classificationOf(response)` - the classification behind a response that `mapErrorToResponse` built, or `undefined` for any other response. Telemetry reads it, so the wide event records the outcome that the status alone cannot show. Return the response as it is: a copy has no classification.
-- `errorBodySchema` - the schema of every error response body. `ErrorBody` is inferred from it.
-- `ErrorClassification`, `ErrorOutcome`, `ErrorResponse`, `ValidationIssue` - the types of the values above.
+- `ErrorClassification`, `ErrorOutcome`, `ValidationIssue` - the types of the values above.
 
 A new kind of failure needs a class in `errors.ts` and one branch in `classifyError`.
 
 ## Example
 
 ```ts
-import { classifyError, mapErrorToResponse } from '@<project>/errors';
+import { classifyError, DecisionRejectedError } from '@<project>/errors';
 
-export const makeHandler = (deps: Deps) => async (event, context) => {
-  try {
-    return await createOrder(deps, event);
-  } catch (error: unknown) {
-    deps.telemetry.record({ outcome: classifyError(error).outcome });
-    return mapErrorToResponse(error, context.awsRequestId);
-  }
-};
+const result = await gate.apply({ streamId, command });
+if (result.outcome === 'rejected') {
+  const { invariant } = result.rejection;
+  throw new DecisionRejectedError(
+    invariant,
+    `The command would break the ${invariant} rule`,
+  );
+}
+
+// classifyError(error) is { code: 'closed-account-is-final', outcome: 'client_error' }.
 ```

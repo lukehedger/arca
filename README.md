@@ -22,7 +22,18 @@ arca helps you complete `DOMAIN.md` based on your domain. wren, the coding agent
 
 ## architecture
 
-The architectural framework is preserved via executable fitness functions, such as dependency rules that fail CI when a layer reaches past its neighbour, a lint that bans I/O and unchecked data in core/, a lint that fails a file too long to read in full, a check that DOMAIN.md and the code use the same names, a property test for every invariant and mutation tests on the core.
+arca scaffolds the functional core and the boundary around it, because that is the part teams struggle with and must get right. The template holds:
+
+- the core: `assert` and `unreachable` for negative-space assertions, the vocabulary that ties the code to `DOMAIN.md` and the `invariant` helper for property tests
+- the gate that runs a decider for event sourcing, or a guard for CRUD, as load, decide and persist
+- the store contract with an in-memory implementation and a contract suite that every implementation passes
+- the schema assertion that ties each command schema to the core's command type
+- the errors package and the telemetry package, which wraps a Lambda handler for any trigger in one wide event
+- `ARCHITECTURE.md`, `DOMAIN.md`, the correctness strategy, the fitness function guide and the TypeScript, code quality and CDK guides
+
+The shell's entry points and infrastructure are left to your team and its agents. `ARCHITECTURE.md` and the CDK guide set the decisions they follow. The stack is TypeScript on Node.js, Lambda, DynamoDB and CDK, with Bun, oxc and Turbo for tooling.
+
+The architectural framework is preserved via executable fitness functions, such as dependency rules that fail CI when a layer reaches past its neighbour, a lint that bans I/O and unchecked data in core/, a lint that fails a file too long to read in full, a check that DOMAIN.md and the code use the same names, a property test for every invariant and mutation tests on the core. Each new rule becomes a check.
 
 ## agent
 
@@ -62,7 +73,3 @@ arca can be extended to bundle your org's standards and tools. Just fork it and 
 - skill to read and write jira tickets
 - integrate with internal model gateway
 - support for agents other than Claude Code
-
-## example
-
-`examples/account/` is a vertical slice through every layer of the request pipeline for both persistence modes: a ledger account with a command route, a read route, schemas, a gate, a core and a store.

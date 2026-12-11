@@ -7,8 +7,5 @@
   },
   "scripts": {
     "test:unit": "bun test"
-  },
-  "dependencies": {
-    "zod": "catalog:"
   }
 }

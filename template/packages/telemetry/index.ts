@@ -12,7 +12,7 @@ export {
   recordContext,
   resetTelemetry,
 } from './context.ts';
-export type { ApiHandler, InstrumentOptions } from './instrument.ts';
+export type { InstrumentOptions, LambdaHandler } from './instrument.ts';
 export { instrument } from './instrument.ts';
 export type {
   MetricUnit,

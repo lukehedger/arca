@@ -11,7 +11,7 @@ This repository holds two implementations. The new implementation lives in `<app
 
 Paths and commands in this file, ARCHITECTURE.md and DOMAIN.md are relative to `<app-dir>/`. The repository root in these documents means `<app-dir>/`. Open Claude Code in `<app-dir>/`, so it loads the agent, settings, rules and commands in `<app-dir>/.claude/`.
 
-The one exception is `.github/`. GitHub reads workflows, CODEOWNERS and the Copilot instructions only at the top of the repository, so they live there. The workflows for this implementation are `.github/workflows/<app-dir>-*.yml`. They run from `<app-dir>/` and trigger only on changes inside it.
+The one exception is `.github/`. GitHub reads workflows and CODEOWNERS only at the top of the repository, so they live there. The workflows for this implementation are `.github/workflows/<app-dir>-*.yml`. They run from `<app-dir>/` and trigger only on changes inside it.
 
 [docs/migration-plan.md](docs/migration-plan.md) holds the assessment of the previous implementation and the plan to replace it.
 <!-- end -->
@@ -49,6 +49,8 @@ The wren plugin refuses destructive Git and file commands and every AWS CLI call
 **[MUST]** Run `bun verify` from the repository root before you hand over a change and fix what it reports. It runs oxlint, oxfmt, the type check, the fitness functions and the unit tests. It fails if any of them fails.
 
 **[MUST]** When you change `core/`, also run `bun mutation`. Add tests until it passes.
+
+**[MUST]** When you add a rule to ARCHITECTURE.md, add the check that enforces it in the same change. [docs/fitness-functions.md](docs/fitness-functions.md) says which kind of check to write and how.
 
 ## Scope and TODOs
 

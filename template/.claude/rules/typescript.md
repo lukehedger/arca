@@ -54,13 +54,13 @@ type Decision =
 
 **[MUST]** Choose how to handle a bad case by asking who can cause it.
 
-| Case                                                                                        | Mechanism                                                    | Response                    |
-| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | --------------------------- |
-| A request that fails its schema                                                             | A Zod parse in the handler, which throws a `ValidationError` | 400                         |
-| A valid command that breaks an invariant                                                    | A rejection that names the invariant                         | 422                         |
-| A state the code rules out, such as a corrupt stream, a broken decider or an unparsed value | `assert` or `unreachable`                                    | 500 and the assertion alarm |
+| Case                                                                                        | Mechanism                                                  | Outcome                                    |
+| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------ |
+| An input that fails its schema                                                              | A Zod parse in the shell, which throws a `ValidationError` | `client_error`, such as a 400 over HTTP    |
+| A valid command that breaks an invariant                                                    | A rejection that names the invariant                       | `client_error`, such as a 422 over HTTP    |
+| A state the code rules out, such as a corrupt stream, a broken decider or an unparsed value | `assert` or `unreachable`                                  | `assertion_failed` and the assertion alarm |
 
-A caller can cause the first two cases, so each one gets a response. Only a bug can cause the third, so it pages someone. Never assert on a case that a valid command can reach. A withdrawal larger than the balance is a rejection, because a caller can send it. Never reject a case that only a bug can reach, because the rejection hides the bug as a client error. A non-positive amount in the core is an assertion, because the handler's schema has already refused it.
+A caller can cause the first two cases, so each one gets an answer. Only a bug can cause the third, so it pages someone. Never assert on a case that a valid command can reach. A withdrawal larger than the balance is a rejection, because a caller can send it. Never reject a case that only a bug can reach, because the rejection hides the bug as a client error. A non-positive amount in the core is an assertion, because the shell's schema has already refused it.
 
 **[SHOULD]** Use a non-empty tuple, such as `readonly [Line, ...Line[]]`, where an empty list is illegal.
 
@@ -153,4 +153,4 @@ const createEventLog = <Event>(deps: EventLogDeps): EventLog<Event> => { ... };
 
 ## Lambda
 
-**[MUST]** Type handler events and results with `@types/aws-lambda`. Export `makeHandler(deps)` and parse the event against its schema before anything else.
+**[MUST]** Type handler events and results with `@types/aws-lambda`. Export `makeHandler(deps)` and parse the event against its schema before anything else. Wrap the handler with `instrument` from the telemetry package, so every invocation writes one wide event.

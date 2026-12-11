@@ -1,5 +1,4 @@
 node_modules
-cdk.out
 coverage
 .turbo
 .stryker-tmp

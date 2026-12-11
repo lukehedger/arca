@@ -173,12 +173,7 @@ export const remainingPlaceholders = (text: string): readonly string[] =>
   AGENT_PLACEHOLDERS.filter((placeholder) => text.includes(placeholder));
 
 const TEMPLATE = join(import.meta.dirname, '../template');
-const SKIPPED_DIRECTORIES = new Set([
-  'node_modules',
-  '.turbo',
-  'cdk.out',
-  '.stryker-tmp',
-]);
+const SKIPPED_DIRECTORIES = new Set(['node_modules', '.turbo', '.stryker-tmp']);
 const NAME = /^[a-z][a-z0-9-]*$/;
 const APP_DIR = /^[a-z0-9][a-z0-9._-]*$/;
 

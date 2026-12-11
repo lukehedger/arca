@@ -17,13 +17,6 @@
     "verbatimModuleSyntax": true,
     "types": ["bun"]
   },
-  "include": [
-    "api/**/*.ts",
-    "async/**/*.ts",
-    "core/**/*.ts",
-    "infra/**/*.ts",
-    "packages/**/*.ts",
-    "tools/**/*.ts"
-  ],
-  "exclude": ["**/cdk.out/**", "**/.stryker-tmp/**", "tools/wren/claude/**"]
+  "include": ["core/**/*.ts", "packages/**/*.ts", "tools/**/*.ts"],
+  "exclude": ["**/.stryker-tmp/**", "tools/wren/claude/**"]
 }
