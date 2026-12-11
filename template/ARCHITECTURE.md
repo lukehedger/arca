@@ -56,10 +56,8 @@ The core validates every state transition with a pure function. Only the core en
 The gate in `packages/gate/` runs every state change in three steps. It loads the current state from the store. It passes the state and the command to the core, which returns a decision. It persists an approved decision with a conditional write and returns a rejection unchanged. The binding of the gate for each entity, such as `packages/gate/order.ts`, raises a rejection as a `DecisionRejectedError` and a lost race as a `ConflictError`. The core never calls the store or performs any other I/O. Persistence sits behind the store interface in `packages/store/`. Every store implementation passes one contract suite, which includes two concurrent writes at the same version.
 
 <!-- if: event-sourcing -->
-
 State is an append-only stream of immutable events. Current state is a projection of those events and is never stored or mutated in place. Append-only removes write conflicts, gives a complete audit trail and makes commands idempotent. The gate projects the new events through `evolve` before it appends them, so an event that fails a core assertion never reaches the stream.
 <!-- if: crud -->
-
 State is a record guarded by a state machine. Every write is a transition the core has approved, applied with a conditional write on the current status and version. The core builds the next state and asserts on it before the gate writes it, so a state that fails a core assertion never reaches the store.
 <!-- end -->
 
