@@ -252,6 +252,17 @@ const breakagesFor = (state: State): readonly Breakage[] => [
       ),
   },
   {
+    name: 'state mode: the formatter sorts an import above a state-mode marker',
+    files: [`packages/gate/tests/${state}.test.ts`],
+    expected: 'Move the conditional marker out of the run of imports',
+    apply: async (appRoot) => {
+      const path = join(appRoot, `packages/gate/tests/${state}.test.ts`);
+      const first = "import { describe, expect, test } from 'bun:test';\n";
+      await edit(path, first, `${first}// if: ${state}\n`);
+      await append(path, '// end');
+    },
+  },
+  {
     name: 'isolation: the guard lets an edit into the primary checkout',
     files: ['tools/wren/worktree/guard.ts'],
     expected: '(fail) pathRefusal > refuses a repository file before the worktree',

@@ -1,4 +1,5 @@
 // if: event-sourcing
+
 import { describe, expect, test } from 'bun:test';
 import { createInMemoryEventLog, type EventLog } from '@<project>/store';
 import {

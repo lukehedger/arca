@@ -20,12 +20,14 @@ import {
   syncReviews,
 } from '../orchestrator/build-commands.ts';
 import {
+  type CheckScript,
   changeInterview,
   finishInterview,
   type InterviewDeps,
   recordAnswer,
   type Result,
   refusal,
+  type ScriptRun,
 } from '../orchestrator/interview-commands.ts';
 import { locate } from '../orchestrator/locate.ts';
 import { PROJECT_KIND } from '../orchestrator/project.ts';
@@ -66,6 +68,23 @@ const run = (
     stderr: 'pipe',
   });
   return { exitCode: result.exitCode, stdout: result.stdout.toString().trim() };
+};
+
+const runScript = async (
+  root: string,
+  script: CheckScript,
+): Promise<ScriptRun> => {
+  const child = Bun.spawn([process.execPath, 'run', script], {
+    cwd: root,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return { exitCode, output: `${stdout}${stderr}` };
 };
 
 const missingOnMain = async (
@@ -209,6 +228,7 @@ const main = async (): Promise<Result> => {
       projectRootOf: location.projectRootOf,
       readFile: (path: string) => readFile(path, 'utf8').catch(() => undefined),
       applyStateMode,
+      runScript,
       missingOnMain,
       pullRequestState,
     };

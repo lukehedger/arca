@@ -1,4 +1,5 @@
 // if: crud
+
 import type { RecordStore, StatusRecord } from '@<project>/store';
 
 export type Transition<State, Rejection> =

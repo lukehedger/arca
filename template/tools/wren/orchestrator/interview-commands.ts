@@ -35,7 +35,13 @@ export type InterviewDeps = {
   readonly projectRootOf: (cwd: string) => string;
   readonly readFile: (path: string) => Promise<string | undefined>;
   readonly applyStateMode: (root: string, mode: StateMode) => Promise<Applied>;
+  readonly runScript: (root: string, script: CheckScript) => Promise<ScriptRun>;
 };
+
+/** The root package scripts that prove a state mode applied cleanly. Neither reads DOMAIN.md, so neither waits for the core. */
+export type CheckScript = 'lint' | 'types';
+
+export type ScriptRun = { readonly exitCode: number; readonly output: string };
 
 export type Result = { readonly exitCode: 0 | 1; readonly text: string };
 
@@ -158,15 +164,51 @@ export const recordAnswer = (
 const parseStateMode = (answer: string | undefined): StateMode | undefined =>
   answer === 'event-sourcing' || answer === 'crud' ? answer : undefined;
 
-const stateModeNote = async (
+const OUTPUT_LINES = 40;
+
+const tail = (output: string): string =>
+  output.trim().split('\n').slice(-OUTPUT_LINES).join('\n');
+
+/** The first check script that fails, with its output. */
+const failedCheck = async (
+  deps: InterviewDeps,
+  root: string,
+  scripts: readonly CheckScript[],
+): Promise<
+  { readonly script: CheckScript; readonly output: string } | undefined
+> => {
+  for (const script of scripts) {
+    const result = await deps.runScript(root, script);
+    if (result.exitCode !== 0) return { script, output: tail(result.output) };
+  }
+  return undefined;
+};
+
+/**
+ * Applies the chosen state mode between two checks. Lint first, so a marker the formatter moved stops the mode
+ * before it keeps or deletes the wrong lines. Lint and types after, so stray code from either mode fails here.
+ */
+const applyChosenMode = async (
   deps: InterviewDeps,
   record: InterviewRecord,
   root: string,
-): Promise<string> => {
+): Promise<Result | string> => {
   if (record.id !== 'architecture') return '';
   const mode = parseStateMode(record.answers['state-mode']);
   if (mode === undefined) return '';
+  const before = await failedCheck(deps, root, ['lint']);
+  if (before !== undefined) {
+    return refusal(
+      `Applied no state mode: \`bun ${before.script}\` fails in ${root}. Applying a mode with a misplaced conditional marker keeps or deletes the wrong code. Fix what it reports, then complete the interview again.\n\n${before.output}`,
+    );
+  }
   const applied = await deps.applyStateMode(root, mode);
+  const after = await failedCheck(deps, root, ['lint', 'types']);
+  if (after !== undefined) {
+    return refusal(
+      `Applied the ${mode} state mode, but \`bun ${after.script}\` now fails in ${root}. The interview stays in progress. Fix what it reports, then complete the interview again.\n\n${after.output}`,
+    );
+  }
   const touched = [
     ...applied.changed,
     ...applied.removed.map((path) => `${path} (removed)`),
@@ -219,7 +261,8 @@ export const finishInterview = async (
   const written = await checkOutputs(deps, id, root);
   if ('exitCode' in written) return written;
   // The state mode can change an output, so the recorded hashes come after it.
-  const note = await stateModeNote(deps, record, root);
+  const note = await applyChosenMode(deps, record, root);
+  if (typeof note !== 'string') return note;
   const outputs = await checkOutputs(deps, id, root);
   if ('exitCode' in outputs) return outputs;
   deps.store.writeInterview(outcome.value);

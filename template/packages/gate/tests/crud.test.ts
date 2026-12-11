@@ -1,4 +1,5 @@
 // if: crud
+
 import { describe, expect, test } from 'bun:test';
 import { createInMemoryRecordStore, type RecordStore } from '@<project>/store';
 import { createRecordGate, type Transition } from '../index.ts';

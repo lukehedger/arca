@@ -19,6 +19,17 @@ const writeOutputs = (
     fakes.files.set(`/work/app/${output.path}`, text);
 };
 
+const completableArchitecture = (): Fakes => {
+  const fakes = createFakes('greenfield');
+  fakes.store.writeInterview(
+    answeredRecord('architecture', 'greenfield', 'in-progress', {
+      'state-mode': 'crud',
+    }),
+  );
+  writeOutputs(fakes, 'architecture');
+  return fakes;
+};
+
 describe('an interview command', () => {
   test('starts an interview with a brief that asks its first question', () => {
     const fakes = createFakes('greenfield');
@@ -139,6 +150,55 @@ describe('completing an interview', () => {
     expect(result.text).toContain(
       'Applied the crud state mode to DOMAIN.md, packages/store/crud.ts (removed).',
     );
+  });
+
+  test('checks lint before and lint and types after it applies the state mode', async () => {
+    const fakes = completableArchitecture();
+
+    expect(
+      (await finishInterview(fakes, 'architecture', '/work')).exitCode,
+    ).toBe(0);
+    expect(fakes.checks).toEqual(['lint before', 'lint after', 'types after']);
+  });
+
+  test('applies no state mode while lint fails, so a moved marker cannot delete the wrong code', async () => {
+    const fakes = completableArchitecture();
+    fakes.failingChecks.add('lint before');
+
+    const result = await finishInterview(fakes, 'architecture', '/work');
+
+    expect(result.exitCode).toBe(1);
+    expect(result.text).toContain('Applied no state mode: `bun lint` fails');
+    expect(result.text).toContain('lint before failed');
+    expect(fakes.appliedModes).toEqual([]);
+    expect(fakes.store.readInterview('architecture').status).toBe(
+      'in-progress',
+    );
+  });
+
+  test('keeps the interview in progress when the applied state mode leaves code that fails the type check', async () => {
+    const fakes = completableArchitecture();
+    fakes.failingChecks.add('types after');
+
+    const result = await finishInterview(fakes, 'architecture', '/work');
+
+    expect(result.exitCode).toBe(1);
+    expect(result.text).toContain(
+      'Applied the crud state mode, but `bun types` now fails',
+    );
+    expect(fakes.store.readInterview('architecture').status).toBe(
+      'in-progress',
+    );
+    expect(fakes.store.readOutputs('architecture')).toEqual([]);
+  });
+
+  test('runs no check for an interview that applies no state mode', async () => {
+    const fakes = createFakes('greenfield');
+    fakes.store.writeInterview(answeredRecord('sdlc', 'greenfield'));
+    writeOutputs(fakes, 'sdlc');
+
+    expect((await finishInterview(fakes, 'sdlc', '/work')).exitCode).toBe(0);
+    expect(fakes.checks).toEqual([]);
   });
 
   test('redo restarts a complete interview so its outputs are written again', () => {

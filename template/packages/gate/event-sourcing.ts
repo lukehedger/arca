@@ -1,4 +1,5 @@
 // if: event-sourcing
+
 import type { EventLog, StoredEvent } from '@<project>/store';
 
 export type Decision<Event, Rejection> =

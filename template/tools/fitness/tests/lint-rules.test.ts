@@ -175,6 +175,32 @@ const probes: readonly Probe[] = [
       "import type { Same } from '@<project>/schema';\nexport type Check = Same<1, 1>;",
     expected: 'This package is a leaf',
   },
+  {
+    rule: 'a conditional marker sits in a run of imports',
+    directory: 'packages/errors',
+    source:
+      "import { classifyError } from './classify-error.ts';\n// if: crud\n\nimport { ConflictError } from './errors.ts';\n// end\nexport const both = [classifyError, ConflictError];",
+    expected: 'Move the conditional marker out of the run of imports',
+  },
+  {
+    rule: 'a conditional marker touches the import below it',
+    directory: 'packages/errors',
+    source:
+      "// if: crud\nimport { ConflictError } from './errors.ts';\nexport const conflict = ConflictError;\n// end",
+    expected: 'Leave a blank line after the conditional marker',
+  },
+  {
+    rule: 'a conditional marker sits inside a statement',
+    directory: 'packages/errors',
+    source: 'export const codes = [\n  // if: crud\n  409,\n  // end\n];',
+    expected: 'Move the conditional marker between top-level statements',
+  },
+  {
+    rule: 'a conditional marker shares a line with code',
+    directory: 'packages/errors',
+    source: 'export const code = 409; // if: crud\n// end',
+    expected: 'Put the conditional marker on a line of its own',
+  },
 ];
 
 const clean = {
