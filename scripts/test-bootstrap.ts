@@ -332,7 +332,7 @@ const breakagesFor = (state: State): readonly Breakage[] => [
   {
     name: 'determinism: the core reads the clock',
     files: ['core/account.ts'],
-    expected: 'global variable Date',
+    expected: "Unexpected use of 'Date'",
     apply: (appRoot) => append(join(appRoot, 'core/account.ts'), 'export const decidedAt = (): number => Date.now();'),
   },
   {
@@ -345,7 +345,7 @@ const breakagesFor = (state: State): readonly Breakage[] => [
   {
     name: 'files: a module grows too long to read in full',
     files: ['packages/gate/account.ts'],
-    expected: 'This file has too many lines',
+    expected: 'File has too many lines',
     apply: (appRoot) =>
       append(
         join(appRoot, 'packages/gate/account.ts'),
@@ -355,7 +355,7 @@ const breakagesFor = (state: State): readonly Breakage[] => [
   {
     name: 'naming: a type parameter is a single letter',
     files: ['packages/schema/account.ts'],
-    expected: 'This type parameter name should match',
+    expected: 'Name the type parameter',
     apply: (appRoot) =>
       append(
         join(appRoot, 'packages/schema/account.ts'),

@@ -46,7 +46,7 @@ The wren plugin refuses destructive Git and file commands and every AWS CLI call
 
 ## Verification
 
-**[MUST]** Run `bun verify` from the repository root before you hand over a change and fix what it reports. It runs Biome lint and format, the type check, the fitness functions and the unit tests. It fails if any of them fails.
+**[MUST]** Run `bun verify` from the repository root before you hand over a change and fix what it reports. It runs oxlint, oxfmt, the type check, the fitness functions and the unit tests. It fails if any of them fails.
 
 **[MUST]** When you change `core/`, also run `bun mutation`. Add tests until it passes.
 

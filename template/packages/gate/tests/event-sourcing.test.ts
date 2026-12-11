@@ -1,6 +1,6 @@
 // if: event-sourcing
-import { createInMemoryEventLog, type EventLog } from '@<project>/store';
 import { describe, expect, test } from 'bun:test';
+import { createInMemoryEventLog, type EventLog } from '@<project>/store';
 import {
   createEventSourcedGate,
   type Decision,

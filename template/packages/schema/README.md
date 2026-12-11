@@ -16,7 +16,10 @@ import { type Assert, jsonBody, type Same } from '@<project>/schema';
 import { z } from 'zod';
 
 export const orderCommandSchema = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('place_order'), quantity: z.number().int().positive() }),
+  z.strictObject({
+    type: z.literal('place_order'),
+    quantity: z.number().int().positive(),
+  }),
   z.strictObject({ type: z.literal('cancel_order') }),
 ]);
 

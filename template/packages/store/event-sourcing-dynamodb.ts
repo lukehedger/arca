@@ -154,12 +154,10 @@ export const createDynamoDbEventLog = <Event>(
 
     return deps.client
       .send(writeCommand(puts))
-      .then(
-        (): AppendResult => ({
-          outcome: 'appended',
-          version: expectedVersion + events.length,
-        }),
-      )
+      .then((): AppendResult => ({
+        outcome: 'appended',
+        version: expectedVersion + events.length,
+      }))
       .catch((error: unknown): AppendResult => {
         if (isConflict(error)) return { outcome: 'conflict' };
         throw error;

@@ -21,7 +21,9 @@ const synth = (): Template => {
   const api = new Api(stack, 'OrderApi', {
     description: 'Serves orders to any client',
     name: 'order-api',
-    routes: [{ handler, method: 'GET', path: 'orders/{orderId}', public: true }],
+    routes: [
+      { handler, method: 'GET', path: 'orders/{orderId}', public: true },
+    ],
   });
   new Monitoring(stack, 'Monitoring', {
     alarmTopic: new Topic(stack, 'AlarmTopic', { topicName: 'order-alarms' }),
@@ -66,7 +68,9 @@ describe('Monitoring', () => {
   test('counts each wide event with a failed assertion in the function log group', () => {
     synth().hasResourceProperties('AWS::Logs::MetricFilter', {
       FilterPattern: '{ $.outcome = "assertion_failed" }',
-      LogGroupName: { Ref: Match.stringLikeRegexp('^GetOrderFunctionLogGroup') },
+      LogGroupName: {
+        Ref: Match.stringLikeRegexp('^GetOrderFunctionLogGroup'),
+      },
       MetricTransformations: [
         {
           MetricName: 'AssertionFailed',

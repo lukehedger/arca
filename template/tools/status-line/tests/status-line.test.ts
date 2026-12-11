@@ -1,13 +1,11 @@
 import { describe, expect, test } from 'bun:test';
+import { stripVTControlCharacters } from 'node:util';
 import {
   agentVersion,
   cacheHitRate,
   parseStatus,
   renderStatusLine,
 } from '../status-line.ts';
-
-// biome-ignore lint/suspicious/noControlCharactersInRegex: the pattern matches ANSI escapes.
-const plain = (line: string): string => line.replace(/\u001b\[[0-9;]*m/gu, '');
 
 const assistant = (id: string, usage: Record<string, number>): string =>
   JSON.stringify({ message: { id, usage }, type: 'assistant' });
@@ -85,7 +83,7 @@ describe('agentVersion', () => {
 describe('renderStatusLine', () => {
   test('renders every segment with the agent chip last', () => {
     expect(
-      plain(
+      stripVTControlCharacters(
         renderStatusLine({
           agent: 'wren',
           agentVersion: '1',
@@ -102,7 +100,9 @@ describe('renderStatusLine', () => {
 
   test('leaves out what it does not know', () => {
     expect(
-      plain(renderStatusLine({ contextPercentage: 0, model: 'Opus 5.5' })),
+      stripVTControlCharacters(
+        renderStatusLine({ contextPercentage: 0, model: 'Opus 5.5' }),
+      ),
     ).toBe('Opus 5.5 | 0%');
   });
 });

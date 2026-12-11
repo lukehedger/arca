@@ -1,4 +1,3 @@
-// biome-ignore-all assist/source/organizeImports: sorting would move exports across the mode markers.
 // if: event-sourcing
 export type {
   Decision,

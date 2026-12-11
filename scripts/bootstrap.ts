@@ -69,7 +69,6 @@ type MarkerStyle = 'html' | 'slash' | 'hash';
 const STYLE_BY_EXTENSION: Readonly<Record<string, MarkerStyle>> = {
   '.md': 'html',
   '.ts': 'slash',
-  '.grit': 'slash',
   '.yml': 'hash',
   '.yaml': 'hash',
 };

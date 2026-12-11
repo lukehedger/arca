@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { App, Duration, Stack } from 'aws-cdk-lib';
-import { CognitoUserPoolsAuthorizer } from 'aws-cdk-lib/aws-apigateway';
 import { Match, Template } from 'aws-cdk-lib/assertions';
+import { CognitoUserPoolsAuthorizer } from 'aws-cdk-lib/aws-apigateway';
 import { UserPool } from 'aws-cdk-lib/aws-cognito';
 import { Api, LambdaFunction, type Route } from '../index.ts';
 
@@ -129,9 +129,12 @@ describe('Api', () => {
 
   test('rejects a protected route when the API has no authoriser', () => {
     expect(() =>
-      synth((handler) => [{ handler, method: 'GET', path: 'orders/{orderId}' }], {
-        withAuthorizer: false,
-      }),
+      synth(
+        (handler) => [{ handler, method: 'GET', path: 'orders/{orderId}' }],
+        {
+          withAuthorizer: false,
+        },
+      ),
     ).toThrow(
       'Route GET orders/{orderId} is protected, so Api order-api needs an authorizer. Mark the route public if it needs none.',
     );
@@ -139,7 +142,9 @@ describe('Api', () => {
 
   test('serves public routes without an authoriser', () => {
     const template = synth(
-      (handler) => [{ handler, method: 'POST', path: 'webhooks', public: true }],
+      (handler) => [
+        { handler, method: 'POST', path: 'webhooks', public: true },
+      ],
       { withAuthorizer: false },
     );
 

@@ -1,9 +1,9 @@
-import { vocabulary } from '@<project>/core';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { vocabulary } from '@<project>/core';
 import { parseDomain } from '../domain.ts';
 import { findDrift } from '../drift.ts';
 import { findUntestedInvariants, parsePropertyResults } from '../invariants.ts';

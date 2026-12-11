@@ -22,7 +22,7 @@ Every abstraction has a cost and can leak. Repetition is debt with a known repay
 
 **[SHOULD]** Split a file along a responsibility when it grows. Name each new file for what it holds, such as `heredoc.ts` for the heredoc parser. Never split at an arbitrary line to get under the limit.
 
-**[MUST]** Keep every TypeScript file to 400 lines or fewer. Biome fails a longer file. The limit is a ceiling. Most files stay well under it.
+**[MUST]** Keep every TypeScript file to 400 lines or fewer. oxlint fails a longer file. The limit is a ceiling. Most files stay well under it.
 
 ## Control flow and errors
 

@@ -1,0 +1,462 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import"],
+  "jsPlugins": ["./tools/fitness/rules/index.ts"],
+  "categories": {
+    "correctness": "error"
+  },
+  "ignorePatterns": [".claude/**", "tools/wren/claude/types/**"],
+  "rules": {
+    "fitness/no-undeclared-dependencies": "error",
+    "fitness/type-parameter-name": "error",
+    "import/no-cycle": "error",
+    "import/no-default-export": "error",
+    "max-lines": [
+      "error",
+      {
+        "max": 400
+      }
+    ],
+    "no-console": "error",
+    "no-else-return": [
+      "error",
+      {
+        "allowElseIf": false
+      }
+    ],
+    "no-param-reassign": "error",
+    "no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_"
+      }
+    ],
+    "no-var": "error",
+    "prefer-const": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/consistent-type-definitions": ["error", "type"],
+    "typescript/consistent-type-imports": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-inferrable-types": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/prefer-as-const": "error",
+    "unicorn/filename-case": [
+      "error",
+      {
+        "case": "kebabCase"
+      }
+    ],
+    "unicorn/prefer-node-protocol": "error"
+  },
+  "overrides": [
+    {
+      "files": ["api/**"],
+      "excludeFiles": ["api/**/tests/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@<project>/*",
+                  "!@<project>/schema",
+                  "!@<project>/gate",
+                  "!@<project>/http",
+                  "!@<project>/telemetry",
+                  "@aws-sdk/*"
+                ],
+                "message": "A handler declares its route with createApiHandler, which parses the request, calls the gate and maps the result. Move any other logic down a layer."
+              },
+              {
+                "group": [
+                  "../**/api/**",
+                  "../**/async/**",
+                  "../**/core/**",
+                  "../**/infra/**",
+                  "../**/packages/**",
+                  "../**/tools/**"
+                ],
+                "message": "Import another workspace package by its name so the layer rules apply."
+              },
+              {
+                "group": ["bun", "bun:*", "!bun:test"],
+                "message": "Bun is dev tooling only. Deployed code runs on Node.js."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["async/**", "api/**/tests/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@<project>/*",
+                  "!@<project>/schema",
+                  "!@<project>/gate",
+                  "!@<project>/telemetry",
+                  "@aws-sdk/*",
+                  "!@<project>/errors"
+                ],
+                "message": "A handler parses the request into a command, passes it to the gate and maps the result. Move any other logic down a layer."
+              },
+              {
+                "group": [
+                  "../**/api/**",
+                  "../**/async/**",
+                  "../**/core/**",
+                  "../**/infra/**",
+                  "../**/packages/**",
+                  "../**/tools/**"
+                ],
+                "message": "Import another workspace package by its name so the layer rules apply."
+              },
+              {
+                "group": ["bun", "bun:*", "!bun:test"],
+                "message": "Bun is dev tooling only. Deployed code runs on Node.js."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/http/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@<project>/*", "!@<project>/errors", "!@<project>/telemetry"],
+                "message": "The HTTP package turns a route declaration into a handler. It maps errors and knows nothing of the gate, the store or the core."
+              },
+              {
+                "group": [
+                  "../**/api/**",
+                  "../**/async/**",
+                  "../**/core/**",
+                  "../**/infra/**",
+                  "../**/packages/**",
+                  "../**/tools/**"
+                ],
+                "message": "Import another workspace package by its name so the layer rules apply."
+              },
+              {
+                "group": ["bun", "bun:*", "!bun:test"],
+                "message": "Bun is dev tooling only. Deployed code runs on Node.js."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/gate/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@<project>/*",
+                  "!@<project>/core",
+                  "!@<project>/store",
+                  "!@<project>/telemetry",
+                  "!@<project>/errors"
+                ],
+                "message": "The gate loads state from the store, asks the core for a decision and persists it. It calls only the core and the store."
+              },
+              {
+                "group": [
+                  "../**/api/**",
+                  "../**/async/**",
+                  "../**/core/**",
+                  "../**/infra/**",
+                  "../**/packages/**",
+                  "../**/tools/**"
+                ],
+                "message": "Import another workspace package by its name so the layer rules apply."
+              },
+              {
+                "group": ["bun", "bun:*", "!bun:test"],
+                "message": "Bun is dev tooling only. Deployed code runs on Node.js."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/store/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@<project>/*", "!@<project>/telemetry"],
+                "message": "The store persists state. It knows nothing of the layers above it, including the core."
+              },
+              {
+                "group": [
+                  "../**/api/**",
+                  "../**/async/**",
+                  "../**/core/**",
+                  "../**/infra/**",
+                  "../**/packages/**",
+                  "../**/tools/**"
+                ],
+                "message": "Import another workspace package by its name so the layer rules apply."
+              },
+              {
+                "group": ["bun", "bun:*", "!bun:test"],
+                "message": "Bun is dev tooling only. Deployed code runs on Node.js."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/telemetry/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@<project>/*", "!@<project>/errors"],
+                "message": "Telemetry depends only on the errors package, which classifies the failures it records."
+              },
+              {
+                "group": [
+                  "../**/api/**",
+                  "../**/async/**",
+                  "../**/core/**",
+                  "../**/infra/**",
+                  "../**/packages/**",
+                  "../**/tools/**"
+                ],
+                "message": "Import another workspace package by its name so the layer rules apply."
+              },
+              {
+                "group": ["bun", "bun:*", "!bun:test"],
+                "message": "Bun is dev tooling only. Deployed code runs on Node.js."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/schema/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@<project>/*", "!@<project>/core"],
+                "message": "The schema parses data at the boundary into the core's types. It imports only the core."
+              },
+              {
+                "group": [
+                  "../**/api/**",
+                  "../**/async/**",
+                  "../**/core/**",
+                  "../**/infra/**",
+                  "../**/packages/**",
+                  "../**/tools/**"
+                ],
+                "message": "Import another workspace package by its name so the layer rules apply."
+              },
+              {
+                "group": ["bun", "bun:*", "!bun:test"],
+                "message": "Bun is dev tooling only. Deployed code runs on Node.js."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/errors/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@<project>/*"],
+                "message": "This package is a leaf. It depends on no other workspace package."
+              },
+              {
+                "group": [
+                  "../**/api/**",
+                  "../**/async/**",
+                  "../**/core/**",
+                  "../**/infra/**",
+                  "../**/packages/**",
+                  "../**/tools/**"
+                ],
+                "message": "Import another workspace package by its name so the layer rules apply."
+              },
+              {
+                "group": ["bun", "bun:*", "!bun:test"],
+                "message": "Bun is dev tooling only. Deployed code runs on Node.js."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["api/**", "async/**", "packages/**"],
+      "excludeFiles": ["packages/constructs/**"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "Bun",
+            "message": "Bun is dev tooling only. Deployed code runs on Node.js."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["core/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@<project>/*",
+                  "@aws-sdk/*",
+                  "@aws-lambda-powertools/*",
+                  "@aws/*"
+                ],
+                "message": "The core is pure. It imports no other workspace package and no AWS library. Return a decision and let the gate do the I/O."
+              },
+              {
+                "group": ["zod"],
+                "message": "The core never sees unchecked data, so it parses nothing. Parse the value at the boundary and give the core its type."
+              },
+              {
+                "group": [
+                  "../**/api/**",
+                  "../**/async/**",
+                  "../**/core/**",
+                  "../**/infra/**",
+                  "../**/packages/**",
+                  "../**/tools/**"
+                ],
+                "message": "Import another workspace package by its name so the layer rules apply."
+              },
+              {
+                "group": ["bun", "bun:*", "!bun:test"],
+                "message": "Bun is dev tooling only. Deployed code runs on Node.js."
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "Bun",
+            "message": "Bun is dev tooling only. Deployed code runs on Node.js."
+          },
+          {
+            "name": "Date",
+            "message": "The core is deterministic. Pass the time in with the command."
+          },
+          {
+            "name": "FinalizationRegistry",
+            "message": "The core is deterministic. Garbage collection timing must not reach a decision."
+          },
+          {
+            "name": "JSON",
+            "message": "The core never sees unchecked data. Parse JSON at the boundary and give the core its type."
+          },
+          {
+            "name": "WeakRef",
+            "message": "The core is deterministic. Garbage collection timing must not reach a decision."
+          },
+          {
+            "name": "crypto",
+            "message": "The core is deterministic. Pass generated identifiers in with the command."
+          },
+          {
+            "name": "fetch",
+            "message": "The core does no I/O. Return a decision and let the gate do the I/O."
+          },
+          {
+            "name": "globalThis",
+            "message": "The core reads no globals. Pass what it needs in with the command."
+          },
+          {
+            "name": "performance",
+            "message": "The core is deterministic. Pass the time in with the command."
+          },
+          {
+            "name": "process",
+            "message": "The core reads no environment. Pass config in."
+          },
+          {
+            "name": "queueMicrotask",
+            "message": "The core does no scheduling."
+          },
+          {
+            "name": "setImmediate",
+            "message": "The core does no scheduling."
+          },
+          {
+            "name": "setInterval",
+            "message": "The core does no scheduling."
+          },
+          {
+            "name": "setTimeout",
+            "message": "The core does no scheduling."
+          }
+        ],
+        "import/no-nodejs-modules": "error",
+        "fitness/deterministic-core": "error"
+      }
+    },
+    {
+      "files": ["core/**"],
+      "excludeFiles": ["core/tests/**"],
+      "rules": {
+        "fitness/checked-core": "error"
+      }
+    },
+    {
+      "files": ["**/tests/**", "tools/**"],
+      "rules": {
+        "no-console": "off"
+      }
+    },
+    {
+      "files": ["tools/wren/claude/**"],
+      "rules": {
+        "fitness/no-undeclared-dependencies": "off"
+      }
+    },
+    {
+      "files": ["tools/fitness/rules/index.ts"],
+      "rules": {
+        "import/no-default-export": "off"
+      }
+    }
+  ]
+}

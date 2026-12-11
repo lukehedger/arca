@@ -5,7 +5,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 
-// Each probe is a deliberate violation written where the rule applies, so a weakened Biome config fails this test.
+// Each probe is a deliberate violation written where the rule applies, so a weakened oxlint config fails this test.
 type Probe = {
   readonly rule: string;
   readonly directory: string;
@@ -40,38 +40,38 @@ const probes: readonly Probe[] = [
     rule: 'the core reads the clock',
     directory: 'core',
     source: 'export const now = (): number => Date.now();',
-    expected: 'global variable Date',
+    expected: "Unexpected use of 'Date'",
   },
   {
     rule: 'the core reads a high-resolution clock',
     directory: 'core',
     source: 'export const now = (): number => performance.now();',
-    expected: 'global variable performance',
+    expected: "Unexpected use of 'performance'",
   },
   {
     rule: 'the core generates an identifier',
     directory: 'core',
     source: 'export const id = (): string => crypto.randomUUID();',
-    expected: 'global variable crypto',
+    expected: "Unexpected use of 'crypto'",
   },
   {
     rule: 'the core reaches a global through globalThis',
     directory: 'core',
     source: 'export const roll = (): number => globalThis.Math.random();',
-    expected: 'global variable globalThis',
+    expected: "Unexpected use of 'globalThis'",
   },
   {
     rule: 'the core reads the environment',
     directory: 'core',
     source: "export const flag = (): unknown => process.env['FLAG'];",
-    expected: 'global variable process',
+    expected: "Unexpected use of 'process'",
   },
   {
     rule: 'the core schedules work',
     directory: 'core',
     source:
       'export const later = (): unknown => setTimeout(() => undefined, 1);',
-    expected: 'global variable setTimeout',
+    expected: "Unexpected use of 'setTimeout'",
   },
   {
     rule: 'the core imports a Node.js module',
@@ -105,27 +105,34 @@ const probes: readonly Probe[] = [
     directory: 'core',
     source:
       'export const read = (body: string): string => JSON.stringify(JSON.parse(body));',
-    expected: 'global variable JSON',
+    expected: "Unexpected use of 'JSON'",
   },
   {
     rule: 'a type parameter is a single letter',
     directory: 'packages/gate',
     source:
       'export const first = <T>(values: readonly T[]): T | undefined => values[0];',
-    expected: 'This type parameter name should match',
+    expected: 'Name the type parameter',
   },
   {
     rule: 'a type parameter has a T prefix',
     directory: 'packages/gate',
     source:
       'export const first = <TValue>(values: readonly TValue[]): TValue | undefined =>\n  values[0];',
-    expected: 'This type parameter name should match',
+    expected: 'Name the type parameter',
   },
   {
     rule: 'a file is too long to read in full',
     directory: 'packages/store',
     source: `export const lines = [\n${'  0,\n'.repeat(399)}];`,
-    expected: 'This file has too many lines',
+    expected: 'File has too many lines',
+  },
+  {
+    rule: 'a package imports a dependency it does not declare',
+    directory: 'packages/errors',
+    source:
+      "import { assert } from 'fast-check';\nexport const check = assert;",
+    expected: 'Declare fast-check in the nearest package.json',
   },
   {
     rule: 'a handler imports the core',
@@ -173,7 +180,7 @@ const probes: readonly Probe[] = [
     rule: 'deployed code uses Bun',
     directory: 'api',
     source: "export const file = (): unknown => Bun.file('x');",
-    expected: 'global variable Bun',
+    expected: "Unexpected use of 'Bun'",
   },
   {
     rule: 'the gate parses requests',
@@ -185,8 +192,7 @@ const probes: readonly Probe[] = [
   {
     rule: 'the HTTP package calls the gate',
     directory: 'packages/http',
-    source:
-      "import * as gate from '@<project>/gate';\nexport const all = gate;",
+    source: "import * as gate from '@<project>/gate';\nexport const all = gate;",
     expected: 'The HTTP package turns a route declaration into a handler',
   },
   {
@@ -222,7 +228,8 @@ const diagnosticsSchema = z.object({
   diagnostics: z.array(
     z.object({
       message: z.string(),
-      location: z.object({ path: z.string().optional() }).optional(),
+      help: z.string().optional(),
+      filename: z.string(),
     }),
   ),
 });
@@ -248,12 +255,13 @@ beforeAll(async () => {
     await writeFile(join(root, path), `${source}\n`);
   }
 
+  // oxlint loads the fitness plugin as TypeScript, which needs the Bun runtime.
   const lint = Bun.spawnSync(
     [
-      join(root, 'node_modules/.bin/biome'),
-      'lint',
-      '--reporter=json',
-      '--max-diagnostics=none',
+      process.execPath,
+      '--bun',
+      join(root, 'node_modules/.bin/oxlint'),
+      '--format=json',
       ...written.map(({ path }) => path),
     ],
     { cwd: root, stderr: 'ignore' },
@@ -261,9 +269,12 @@ beforeAll(async () => {
   const { diagnostics } = diagnosticsSchema.parse(
     JSON.parse(lint.stdout.toString()),
   );
-  for (const { message, location } of diagnostics) {
-    const path = location?.path ?? '';
-    messagesByPath.set(path, [...(messagesByPath.get(path) ?? []), message]);
+  for (const { message, help, filename } of diagnostics) {
+    const text = help === undefined ? message : `${message} ${help}`;
+    messagesByPath.set(filename, [
+      ...(messagesByPath.get(filename) ?? []),
+      text,
+    ]);
   }
 });
 

@@ -1,4 +1,3 @@
-// biome-ignore-all assist/source/organizeImports: sorting would move exports across the mode markers.
 export type {
   AccountCommandInput,
   AccountGate,

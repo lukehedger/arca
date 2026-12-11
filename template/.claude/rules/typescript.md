@@ -5,7 +5,7 @@ paths:
 
 # TypeScript
 
-`tsconfig.json` and `biome.json` already enforce strict mode, unchecked index access, `unknown` over `any`, `type` over `interface`, `import type`, `const` over `var`, named exports, kebab-case file names, descriptive type parameter names and bans on `!` and `@ts-ignore`. Fix what they report. Never disable a rule inline or in config to get a change through.
+`tsconfig.json` and `.oxlintrc.json` already enforce strict mode, unchecked index access, `unknown` over `any`, `type` over `interface`, `import type`, `const` over `var`, named exports, kebab-case file names, descriptive type parameter names and bans on `!` and `@ts-ignore`. Fix what they report. Never disable a rule inline or in config to get a change through.
 
 The rules below need judgement. `code-quality.md` holds the rules that hold for any language, including naming, comments and tests.
 
@@ -145,7 +145,7 @@ const contract = await readContract(id).catch((error: unknown) => {
 
 **[MUST]** Use PascalCase for types and classes, camelCase for functions and variables and UPPER_SNAKE_CASE for constants. Name factories `createX` or `makeX`. Do not prefix types with `I`.
 
-**[MUST]** Name a type parameter for the role it plays: `Event`, `Command`, `BodySchema`. A single letter such as `T` tells the reader nothing about what the signature accepts. Biome fails a name shorter than two letters or a name with a `T` prefix, such as `TEvent`. A vague name such as `Data` or `Item` passes the check, so choose a name a reviewer would accept.
+**[MUST]** Name a type parameter for the role it plays: `Event`, `Command`, `BodySchema`. A single letter such as `T` tells the reader nothing about what the signature accepts. oxlint fails a name shorter than two letters or a name with a `T` prefix, such as `TEvent`. A vague name such as `Data` or `Item` passes the check, so choose a name a reviewer would accept.
 
 ```ts
 const createEventLog = <Event>(deps: EventLogDeps): EventLog<Event> => { ... };
