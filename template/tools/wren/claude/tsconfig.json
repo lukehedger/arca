@@ -1,8 +1,11 @@
 {
   "extends": "../../../tsconfig.json",
   "compilerOptions": {
-    "types": []
+    "types": [],
+    "jsx": "react",
+    "jsxFactory": "h",
+    "jsxFragmentFactory": "Fragment"
   },
-  "include": ["**/*.ts"],
+  "include": ["**/*.ts", "**/*.tsx"],
   "exclude": []
 }

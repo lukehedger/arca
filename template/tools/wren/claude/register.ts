@@ -1,5 +1,6 @@
 import type { EngineInterface, HookFailure, Register } from 'claude-code';
 import { commandPermission } from '../permissions/command-permission.ts';
+import { registerOrchestrator } from './orchestrator.ts';
 import {
   type Checkout,
   commandRefusal,
@@ -185,6 +186,8 @@ async function ignoreWorktrees($: EngineInterface, cwd: string): Promise<void> {
 }
 
 export const register: Register = (on) => {
+  registerOrchestrator(on);
+
   on('tool.call', { tool: 'EnterWorktree' }, async ($, e, next) => {
     if (e.path !== undefined) return next(e);
     const refusal = await refreshOriginMain($);
