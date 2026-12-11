@@ -1,11 +1,11 @@
 import type { EngineInterface, HookFailure, Register } from 'claude-code';
 import { commandPermission } from '../permissions/command-permission.ts';
-import { registerOrchestrator } from './orchestrator.ts';
 import {
   type Checkout,
   commandRefusal,
   pathRefusal,
 } from '../worktree/guard.ts';
+import { registerOrchestrator } from './orchestrator.ts';
 
 // Claude Code's native worktrees do the isolation. This module makes it compulsory and starts each one from a fresh origin/main.
 

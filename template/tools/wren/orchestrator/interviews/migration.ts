@@ -13,11 +13,13 @@ export const migrationInterview = {
       questions: [
         {
           id: 'previous-implementation',
-          prompt: 'What is the previous implementation, and where does its code run?',
+          prompt:
+            'What is the previous implementation, and where does its code run?',
         },
         {
           id: 'assessment',
-          prompt: 'How does the previous implementation compare with the target architecture?',
+          prompt:
+            'How does the previous implementation compare with the target architecture?',
           guidance:
             'Cover architecture and codebase structure, AWS service sprawl, test quality and coverage, CI checks, the delivery pipeline, tooling, and documentation and agentic guides.',
         },
@@ -29,7 +31,8 @@ export const migrationInterview = {
         {
           id: 'routing-config',
           prompt: 'Which file or service decides where traffic goes?',
-          guidance: 'It replaces <routing config> in CLAUDE.md. The shell step builds it.',
+          guidance:
+            'It replaces <routing config> in CLAUDE.md. The shell step builds it.',
         },
         {
           id: 'shift-strategy',
@@ -48,13 +51,16 @@ export const migrationInterview = {
       questions: [
         {
           id: 'data-model',
-          prompt: 'Which data does the previous implementation hold, and in what shape?',
-          guidance: 'Express each store as a schema, so the plan can map it to the new model.',
+          prompt:
+            'Which data does the previous implementation hold, and in what shape?',
+          guidance:
+            'Express each store as a schema, so the plan can map it to the new model.',
         },
         {
           id: 'data-movement',
           prompt: 'How does existing data reach the new implementation?',
-          guidance: 'Such as a backfill, a dual write or a replay of history as events.',
+          guidance:
+            'Such as a backfill, a dual write or a replay of history as events.',
         },
       ],
     },
@@ -64,7 +70,8 @@ export const migrationInterview = {
         {
           id: 'parity-scope',
           prompt: 'Which observable behaviours must stay identical?',
-          guidance: 'Responses, status codes, side effects, published events and error shapes.',
+          guidance:
+            'Responses, status codes, side effects, published events and error shapes.',
         },
         {
           id: 'intended-differences',
@@ -78,7 +85,8 @@ export const migrationInterview = {
         },
         {
           id: 'cutover',
-          prompt: 'When is the migration done, and when is the previous implementation removed?',
+          prompt:
+            'When is the migration done, and when is the previous implementation removed?',
         },
       ],
     },
@@ -89,19 +97,31 @@ export const migrationInterview = {
       template: 'tools/wren/orchestrator/templates/migration-plan.md',
       instructions:
         'Copy the template to the output path and fill each placeholder. List every invariant in DOMAIN.md. If the domain interview is not complete, list the invariants the existing code enforces and mark the list provisional.',
-      placeholders: ['<assessment>', '<invariants>', '<data model>', '<routing>', '<rollback>', '<cutover>'],
+      placeholders: [
+        '<assessment>',
+        '<invariants>',
+        '<data model>',
+        '<routing>',
+        '<rollback>',
+        '<cutover>',
+      ],
     },
     {
       path: 'docs/parity-tests.md',
       template: 'tools/wren/orchestrator/templates/parity-tests.md',
       instructions:
         'Copy the template to the output path. List each behaviour from the parity scope. The prepare-migration step of the build writes the behaviour catalogue and a characterisation test for each one.',
-      placeholders: ['<parity method>', '<behaviours>', '<intended differences>'],
+      placeholders: [
+        '<parity method>',
+        '<behaviours>',
+        '<intended differences>',
+      ],
     },
     {
       path: 'CLAUDE.md',
       template: 'CLAUDE.md',
-      instructions: 'Replace <routing config> with the path or service from the answers.',
+      instructions:
+        'Replace <routing config> with the path or service from the answers.',
       placeholders: ['<routing config>'],
     },
   ],

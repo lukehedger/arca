@@ -2,9 +2,15 @@
 import { Database } from 'bun:sqlite';
 import { z } from 'zod';
 import type { StepRecord } from './build-plan.ts';
-import { INTERVIEWS } from './interviews/index.ts';
 import { type InterviewRecord, notStarted } from './interview.ts';
-import { INTERVIEW_STATUSES, type InterviewId, STEP_IDS, STEP_STATUSES, type StepId } from './vocabulary.ts';
+import { INTERVIEWS } from './interviews/index.ts';
+import {
+  INTERVIEW_STATUSES,
+  type InterviewId,
+  STEP_IDS,
+  STEP_STATUSES,
+  type StepId,
+} from './vocabulary.ts';
 
 const SCHEMA_VERSION = 1;
 
@@ -62,7 +68,10 @@ const interviewRowSchema = z.object({
   attempt: z.number().int().positive(),
 });
 
-const answerRowSchema = z.object({ question_id: z.string(), answer: z.string() });
+const answerRowSchema = z.object({
+  question_id: z.string(),
+  answer: z.string(),
+});
 
 const optional = z
   .string()
@@ -96,7 +105,11 @@ export type TranscriptEntry = {
 export type Store = {
   readonly readInterview: (id: InterviewId) => InterviewRecord;
   readonly writeInterview: (record: InterviewRecord) => void;
-  readonly writeOutputs: (id: InterviewId, attempt: number, outputs: readonly Output[]) => void;
+  readonly writeOutputs: (
+    id: InterviewId,
+    attempt: number,
+    outputs: readonly Output[],
+  ) => void;
   readonly readOutputs: (id: InterviewId) => readonly Output[];
   readonly readBuildStart: () => string | undefined;
   readonly startBuild: (steps: readonly StepId[]) => void;
@@ -107,15 +120,25 @@ export type Store = {
 };
 
 const stepFromRow = (row: z.infer<typeof stepRowSchema>): StepRecord => {
-  const common = { id: row.id, attempt: row.attempt, ...(row.ticket === undefined ? {} : { ticket: row.ticket }) };
+  const common = {
+    id: row.id,
+    attempt: row.attempt,
+    ...(row.ticket === undefined ? {} : { ticket: row.ticket }),
+  };
   const missing = (field: string): never => {
-    throw new Error(`The ${row.id} step is ${row.status} but its row has no ${field}.`);
+    throw new Error(
+      `The ${row.id} step is ${row.status} but its row has no ${field}.`,
+    );
   };
   switch (row.status) {
     case 'pending':
       return { ...common, status: 'pending' };
     case 'running':
-      return { ...common, status: 'running', agentId: row.agent_id ?? missing('agent_id') };
+      return {
+        ...common,
+        status: 'running',
+        agentId: row.agent_id ?? missing('agent_id'),
+      };
     case 'review':
     case 'complete':
       return {
@@ -125,7 +148,11 @@ const stepFromRow = (row: z.infer<typeof stepRowSchema>): StepRecord => {
         summary: row.summary ?? '',
       };
     case 'failed':
-      return { ...common, status: 'failed', reason: row.reason ?? missing('reason') };
+      return {
+        ...common,
+        status: 'failed',
+        reason: row.reason ?? missing('reason'),
+      };
     default: {
       const unhandled: never = row.status;
       throw new Error(`Unhandled step status ${String(unhandled)}`);
@@ -135,8 +162,14 @@ const stepFromRow = (row: z.infer<typeof stepRowSchema>): StepRecord => {
 
 const columnsOf = (step: StepRecord) => ({
   agentId: step.status === 'running' ? step.agentId : null,
-  pullRequest: step.status === 'review' || step.status === 'complete' ? step.pullRequest : null,
-  summary: step.status === 'review' || step.status === 'complete' ? step.summary : null,
+  pullRequest:
+    step.status === 'review' || step.status === 'complete'
+      ? step.pullRequest
+      : null,
+  summary:
+    step.status === 'review' || step.status === 'complete'
+      ? step.summary
+      : null,
   reason: step.status === 'failed' ? step.reason : null,
 });
 
@@ -145,24 +178,34 @@ export const openStore = (path: string, now: () => string): Store => {
   database.run('pragma journal_mode = wal');
   database.run('pragma busy_timeout = 5000');
   database.run(SCHEMA);
-  const version = z.object({ user_version: z.number() }).parse(database.query('pragma user_version').get());
+  const version = z
+    .object({ user_version: z.number() })
+    .parse(database.query('pragma user_version').get());
   if (version.user_version > SCHEMA_VERSION) {
-    throw new Error(`${path} was written by a newer orchestrator (schema ${version.user_version}).`);
+    throw new Error(
+      `${path} was written by a newer orchestrator (schema ${version.user_version}).`,
+    );
   }
   database.run(`pragma user_version = ${SCHEMA_VERSION}`);
 
   const log = (entry: TranscriptEntry): void => {
     database
-      .query('insert into transcript (at, subject, kind, detail) values ($at, $subject, $kind, $detail)')
+      .query(
+        'insert into transcript (at, subject, kind, detail) values ($at, $subject, $kind, $detail)',
+      )
       .run({ at: now(), ...entry });
   };
 
   const readInterview = (id: InterviewId): InterviewRecord => {
-    const row = database.query('select * from interviews where id = $id').get({ id });
+    const row = database
+      .query('select * from interviews where id = $id')
+      .get({ id });
     if (row === null) return notStarted(id, INTERVIEWS[id]);
     const parsed = interviewRowSchema.parse(row);
     const answers = database
-      .query('select question_id, answer from answers where interview_id = $id and attempt = $attempt')
+      .query(
+        'select question_id, answer from answers where interview_id = $id and attempt = $attempt',
+      )
       .all({ id, attempt: parsed.attempt })
       .map((answer) => answerRowSchema.parse(answer));
     return {
@@ -170,7 +213,9 @@ export const openStore = (path: string, now: () => string): Store => {
       status: parsed.status,
       scriptVersion: parsed.script_version,
       attempt: parsed.attempt,
-      answers: Object.fromEntries(answers.map((answer) => [answer.question_id, answer.answer])),
+      answers: Object.fromEntries(
+        answers.map((answer) => [answer.question_id, answer.answer]),
+      ),
     };
   };
 
@@ -182,9 +227,17 @@ export const openStore = (path: string, now: () => string): Store => {
          values ($id, $status, $scriptVersion, $attempt, $at)
          on conflict (id) do update set status = $status, script_version = $scriptVersion, attempt = $attempt, updated_at = $at`,
       )
-      .run({ id: record.id, status: record.status, scriptVersion: record.scriptVersion, attempt: record.attempt, at });
+      .run({
+        id: record.id,
+        status: record.status,
+        scriptVersion: record.scriptVersion,
+        attempt: record.attempt,
+        at,
+      });
     database
-      .query('delete from answers where interview_id = $id and attempt = $attempt')
+      .query(
+        'delete from answers where interview_id = $id and attempt = $attempt',
+      )
       .run({ id: record.id, attempt: record.attempt });
     for (const [questionId, answer] of Object.entries(record.answers)) {
       database
@@ -192,21 +245,31 @@ export const openStore = (path: string, now: () => string): Store => {
           `insert into answers (interview_id, attempt, question_id, answer, answered_at)
            values ($id, $attempt, $questionId, $answer, $at)`,
         )
-        .run({ id: record.id, attempt: record.attempt, questionId, answer, at });
+        .run({
+          id: record.id,
+          attempt: record.attempt,
+          questionId,
+          answer,
+          at,
+        });
     }
   });
 
-  const writeOutputs = database.transaction((id: InterviewId, attempt: number, outputs: readonly Output[]) => {
-    database.query('delete from outputs where interview_id = $id').run({ id });
-    for (const output of outputs) {
+  const writeOutputs = database.transaction(
+    (id: InterviewId, attempt: number, outputs: readonly Output[]) => {
       database
-        .query(
-          `insert into outputs (interview_id, path, attempt, sha256, written_at)
+        .query('delete from outputs where interview_id = $id')
+        .run({ id });
+      for (const output of outputs) {
+        database
+          .query(
+            `insert into outputs (interview_id, path, attempt, sha256, written_at)
            values ($id, $path, $attempt, $sha256, $at)`,
-        )
-        .run({ id, attempt, ...output, at: now() });
-    }
-  });
+          )
+          .run({ id, attempt, ...output, at: now() });
+      }
+    },
+  );
 
   const writeStep = (step: StepRecord): void => {
     database
@@ -216,11 +279,20 @@ export const openStore = (path: string, now: () => string): Store => {
          on conflict (id) do update set status = $status, attempt = $attempt, agent_id = $agentId,
            pull_request = $pullRequest, summary = $summary, reason = $reason, ticket = $ticket, updated_at = $at`,
       )
-      .run({ id: step.id, status: step.status, attempt: step.attempt, ticket: step.ticket ?? null, ...columnsOf(step), at: now() });
+      .run({
+        id: step.id,
+        status: step.status,
+        attempt: step.attempt,
+        ticket: step.ticket ?? null,
+        ...columnsOf(step),
+        at: now(),
+      });
   };
 
   const startBuild = database.transaction((steps: readonly StepId[]) => {
-    database.query('insert or ignore into build (id, started_at) values (1, $at)').run({ at: now() });
+    database
+      .query('insert or ignore into build (id, started_at) values (1, $at)')
+      .run({ at: now() });
     for (const id of steps) {
       database
         .query(
@@ -236,17 +308,26 @@ export const openStore = (path: string, now: () => string): Store => {
     writeOutputs,
     readOutputs: (id) =>
       database
-        .query('select path, sha256 from outputs where interview_id = $id order by path')
+        .query(
+          'select path, sha256 from outputs where interview_id = $id order by path',
+        )
         .all({ id })
         .map((row) => outputRowSchema.parse(row)),
     readBuildStart: () => {
-      const row = database.query('select started_at from build where id = 1').get();
+      const row = database
+        .query('select started_at from build where id = 1')
+        .get();
       return row === null ? undefined : buildRowSchema.parse(row).started_at;
     },
     startBuild,
     readSteps: () => {
-      const rows = database.query('select * from steps').all().map((row) => stepRowSchema.parse(row));
-      return STEP_IDS.flatMap((id) => rows.filter((row) => row.id === id).map(stepFromRow));
+      const rows = database
+        .query('select * from steps')
+        .all()
+        .map((row) => stepRowSchema.parse(row));
+      return STEP_IDS.flatMap((id) =>
+        rows.filter((row) => row.id === id).map(stepFromRow),
+      );
     },
     writeStep,
     log,

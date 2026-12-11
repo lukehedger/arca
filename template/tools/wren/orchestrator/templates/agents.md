@@ -12,6 +12,7 @@ This file is for every coding agent that works on <Project>. Claude Code reads `
 <agent autonomy>
 
 <!-- if: migration -->
+
 ## Migration scope
 
 <migration scope>

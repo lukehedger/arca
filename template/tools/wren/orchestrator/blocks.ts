@@ -41,7 +41,8 @@ const END_MARKER: Readonly<Record<MarkerStyle, string>> = {
   hash: '# end',
 };
 
-const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+const baseName = (path: string): string =>
+  path.slice(path.lastIndexOf('/') + 1);
 
 const extensionOf = (name: string): string => {
   const dot = name.lastIndexOf('.');

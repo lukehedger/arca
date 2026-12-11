@@ -1,12 +1,21 @@
 import { describe, expect, test } from 'bun:test';
+import {
+  changeInterview,
+  finishInterview,
+  recordAnswer,
+} from '../orchestrator/interview-commands.ts';
 import { INTERVIEWS } from '../orchestrator/interviews/index.ts';
-import { changeInterview, finishInterview, recordAnswer } from '../orchestrator/interview-commands.ts';
 import type { InterviewId } from '../orchestrator/vocabulary.ts';
 import { answeredRecord } from './answers.ts';
 import { createFakes, type Fakes } from './fake-store.ts';
 
-const writeOutputs = (fakes: Fakes, id: InterviewId, text = 'Written.'): void => {
-  for (const output of INTERVIEWS[id].outputs) fakes.files.set(`/work/app/${output.path}`, text);
+const writeOutputs = (
+  fakes: Fakes,
+  id: InterviewId,
+  text = 'Written.',
+): void => {
+  for (const output of INTERVIEWS[id].outputs)
+    fakes.files.set(`/work/app/${output.path}`, text);
 };
 
 describe('an interview command', () => {
@@ -15,7 +24,9 @@ describe('an interview command', () => {
     const result = changeInterview(fakes, 'start', 'ticketing');
 
     expect(result.exitCode).toBe(0);
-    expect(result.text).toContain('Next question (ticketing/tracker): Where does the team track work?');
+    expect(result.text).toContain(
+      'Next question (ticketing/tracker): Where does the team track work?',
+    );
     expect(result.text).toContain('mcp__wren__interview_answer');
   });
 
@@ -33,26 +44,36 @@ describe('an interview command', () => {
 
   test('briefs an interview with the choices of the other complete interviews', () => {
     const fakes = createFakes('greenfield');
-    fakes.store.writeInterview(answeredRecord('architecture', 'greenfield', 'complete', { 'state-mode': 'crud' }));
+    fakes.store.writeInterview(
+      answeredRecord('architecture', 'greenfield', 'complete', {
+        'state-mode': 'crud',
+      }),
+    );
 
-    expect(changeInterview(fakes, 'start', 'domain').text).toContain('- architecture/state-mode: crud');
+    expect(changeInterview(fakes, 'start', 'domain').text).toContain(
+      '- architecture/state-mode: crud',
+    );
   });
 
   test('refuses an answer outside the choices and names the next question after a valid one', () => {
     const fakes = createFakes('greenfield');
     changeInterview(fakes, 'start', 'architecture');
 
-    expect(recordAnswer(fakes, 'architecture', 'state-mode', 'nosql').exitCode).toBe(1);
-    expect(recordAnswer(fakes, 'architecture', 'state-mode', 'event-sourcing').text).toContain(
-      'Next question (architecture/synchronous-operations)',
-    );
+    expect(
+      recordAnswer(fakes, 'architecture', 'state-mode', 'nosql').exitCode,
+    ).toBe(1);
+    expect(
+      recordAnswer(fakes, 'architecture', 'state-mode', 'event-sourcing').text,
+    ).toContain('Next question (architecture/synchronous-operations)');
   });
 
   test('asks for the outputs once the last question has an answer', () => {
     const fakes = createFakes('greenfield');
     fakes.store.writeInterview(answeredRecord('sdlc', 'greenfield'));
 
-    expect(changeInterview(fakes, 'resume', 'sdlc').text).toContain('Write its outputs:\n- CONTRIBUTING.md');
+    expect(changeInterview(fakes, 'resume', 'sdlc').text).toContain(
+      'Write its outputs:\n- CONTRIBUTING.md',
+    );
   });
 });
 
@@ -60,7 +81,10 @@ describe('completing an interview', () => {
   test('refuses while an output is missing or holds a placeholder', async () => {
     const fakes = createFakes('greenfield');
     fakes.store.writeInterview(answeredRecord('sdlc', 'greenfield'));
-    fakes.files.set('/work/app/CONTRIBUTING.md', '## Branches\n\n<branching>\n');
+    fakes.files.set(
+      '/work/app/CONTRIBUTING.md',
+      '## Branches\n\n<branching>\n',
+    );
 
     const result = await finishInterview(fakes, 'sdlc', '/work');
 
@@ -79,29 +103,45 @@ describe('completing an interview', () => {
     const result = await finishInterview(fakes, 'sdlc', '/work');
 
     expect(result.exitCode).toBe(0);
-    expect(result.text).toContain('Still to complete: domain, architecture, ticketing.');
+    expect(result.text).toContain(
+      'Still to complete: domain, architecture, ticketing.',
+    );
     expect(fakes.store.readInterview('sdlc').status).toBe('complete');
-    expect(fakes.store.readOutputs('sdlc').map((output) => output.path)).toEqual(['AGENTS.md', 'CONTRIBUTING.md']);
+    expect(
+      fakes.store.readOutputs('sdlc').map((output) => output.path),
+    ).toEqual(['AGENTS.md', 'CONTRIBUTING.md']);
   });
 
   test('applies the chosen state mode to the checkout when the architecture interview completes', async () => {
     const fakes = createFakes('greenfield');
-    fakes.store.writeInterview(answeredRecord('architecture', 'greenfield', 'in-progress', { 'state-mode': 'crud' }));
+    fakes.store.writeInterview(
+      answeredRecord('architecture', 'greenfield', 'in-progress', {
+        'state-mode': 'crud',
+      }),
+    );
     writeOutputs(fakes, 'architecture');
 
     const result = await finishInterview(fakes, 'architecture', '/work');
 
     expect(fakes.appliedModes).toEqual(['crud']);
-    expect(result.text).toContain('Applied the crud state mode to DOMAIN.md, packages/store/crud.ts (removed).');
+    expect(result.text).toContain(
+      'Applied the crud state mode to DOMAIN.md, packages/store/crud.ts (removed).',
+    );
   });
 
   test('redo restarts a complete interview so its outputs are written again', () => {
     const fakes = createFakes('greenfield');
-    fakes.store.writeInterview(answeredRecord('sdlc', 'greenfield', 'complete'));
+    fakes.store.writeInterview(
+      answeredRecord('sdlc', 'greenfield', 'complete'),
+    );
 
     const result = changeInterview(fakes, 'redo', 'sdlc');
 
     expect(result.text).toContain('attempt 2');
-    expect(fakes.store.readInterview('sdlc')).toMatchObject({ status: 'in-progress', attempt: 2, answers: {} });
+    expect(fakes.store.readInterview('sdlc')).toMatchObject({
+      status: 'in-progress',
+      attempt: 2,
+      answers: {},
+    });
   });
 });

@@ -1,8 +1,12 @@
 // The progress the Claude Code mod shows: one line above the prompt and a pane of detail.
 import { buildGate, type StepRecord, STEPS } from './build-plan.ts';
-import { INTERVIEWS } from './interviews/index.ts';
 import { type InterviewRecord, isRequired, progressOf } from './interview.ts';
-import { INTERVIEW_IDS, type InterviewId, type ProjectKind } from './vocabulary.ts';
+import { INTERVIEWS } from './interviews/index.ts';
+import {
+  INTERVIEW_IDS,
+  type InterviewId,
+  type ProjectKind,
+} from './vocabulary.ts';
 
 export type Snapshot = {
   readonly kind: ProjectKind;
@@ -53,12 +57,16 @@ const requiredOf = (snapshot: Snapshot): readonly InterviewId[] =>
 
 const bandOf = (snapshot: Snapshot): string => {
   if (snapshot.isBuildStarted) {
-    const done = snapshot.steps.filter((step) => step.status === 'complete').length;
+    const done = snapshot.steps.filter(
+      (step) => step.status === 'complete',
+    ).length;
     const cells = snapshot.steps.map((step) => `${step.id} ${stepCell(step)}`);
     return `arca build ${done}/${snapshot.steps.length} · ${cells.join(' · ')}`;
   }
   const required = requiredOf(snapshot);
-  const done = required.filter((id) => snapshot.interviews[id].status === 'complete').length;
+  const done = required.filter(
+    (id) => snapshot.interviews[id].status === 'complete',
+  ).length;
   const cells = required.map((id) => `${id} ${interviewCell(snapshot, id)}`);
   return `arca interviews ${done}/${required.length} · ${cells.join(' · ')}`;
 };
@@ -68,13 +76,19 @@ const interviewTable = (snapshot: Snapshot): string[] => [
   '| --- | --- | --- |',
   ...requiredOf(snapshot).map((id) => {
     const status = snapshot.interviews[id].status;
-    const action = status === 'not-started' ? 'start' : status === 'complete' ? 'redo' : 'resume';
+    const action =
+      status === 'not-started'
+        ? 'start'
+        : status === 'complete'
+          ? 'redo'
+          : 'resume';
     return `| ${INTERVIEWS[id].title} | ${interviewCell(snapshot, id)} | \`/interview ${action} ${id}\` |`;
   }),
 ];
 
 const stepDetail = (step: StepRecord): string => {
-  if (step.status === 'review' || step.status === 'complete') return step.pullRequest;
+  if (step.status === 'review' || step.status === 'complete')
+    return step.pullRequest;
   if (step.status === 'failed') return step.reason;
   return '';
 };
@@ -92,18 +106,30 @@ const stepTable = (snapshot: Snapshot): string[] => [
 const paneOf = (snapshot: Snapshot): string => {
   const gate = buildGate(snapshot.interviews, snapshot.kind);
   const build = snapshot.isBuildStarted
-    ? ['## Build plan', ...stepTable(snapshot), '', 'Run `/build` to continue the plan once a pull request merges. Run `/build retry <step>` for a failed step.']
+    ? [
+        '## Build plan',
+        '',
+        ...stepTable(snapshot),
+        '',
+        'Run `/build` to continue the plan once a pull request merges. Run `/build retry <step>` for a failed step.',
+      ]
     : [
         '## Build',
-        gate.outcome === 'refused' ? gate.reason : 'Every interview is complete. Run `/build start`.',
+        gate.outcome === 'refused'
+          ? gate.reason
+          : 'Every interview is complete. Run `/build start`.',
       ];
   return [
     `## Interviews (${snapshot.kind})`,
     'Complete them in any order.',
+    '',
     ...interviewTable(snapshot),
     '',
     ...build,
   ].join('\n');
 };
 
-export const displayOf = (snapshot: Snapshot): Display => ({ band: bandOf(snapshot), pane: paneOf(snapshot) });
+export const displayOf = (snapshot: Snapshot): Display => ({
+  band: bandOf(snapshot),
+  pane: paneOf(snapshot),
+});

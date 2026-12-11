@@ -9,12 +9,12 @@ description: Read and write <Project>'s tickets in <tracker>. Use when asked to 
 
 ## Commands
 
-| Action | Command |
-| ------ | ------- |
+| Action | Command          |
+| ------ | ---------------- |
 | Create | <create command> |
-| Read   | <read command> |
+| Read   | <read command>   |
 | Update | <update command> |
-| Close  | <close command> |
+| Close  | <close command>  |
 
 Write a ticket body to a file and pass the file to the command. Never put the body in a heredoc inside `$( )`.
 

@@ -19,17 +19,22 @@ import { createFakes, type Fakes } from './fake-store.ts';
 const PULL_REQUEST = 'https://github.com/org/repo/pull/1';
 
 const completeInterviews = (fakes: Fakes, kind: ProjectKind): void => {
-  for (const id of INTERVIEW_IDS) fakes.store.writeInterview(answeredRecord(id, kind, 'complete'));
+  for (const id of INTERVIEW_IDS)
+    fakes.store.writeInterview(answeredRecord(id, kind, 'complete'));
   fakes.store.writeOutputs('domain', 1, [{ path: 'DOMAIN.md', sha256: 'a' }]);
 };
 
 const runnable = (fakes: Fakes): readonly string[] =>
-  JSON.parse(listRunnable(fakes).text).map((entry: { readonly step: string }) => entry.step);
+  JSON.parse(listRunnable(fakes).text).map(
+    (entry: { readonly step: string }) => entry.step,
+  );
 
 describe('starting the build', () => {
   test('refuses while an interview is incomplete', async () => {
     const fakes = createFakes('greenfield');
-    fakes.store.writeInterview(answeredRecord('domain', 'greenfield', 'complete'));
+    fakes.store.writeInterview(
+      answeredRecord('domain', 'greenfield', 'complete'),
+    );
 
     expect(await startBuild(fakes)).toEqual({
       exitCode: 1,
@@ -50,7 +55,8 @@ describe('starting the build', () => {
     completeInterviews(fakes, 'migration');
 
     expect(JSON.parse((await startBuild(fakes)).text)).toEqual({
-      message: 'Started the build plan: core, shell, infra, pipelines, prepare-migration.',
+      message:
+        'Started the build plan: core, shell, infra, pipelines, prepare-migration.',
       offerTickets: true,
     });
     expect(runnable(fakes)).toEqual(['core', 'prepare-migration']);
@@ -68,9 +74,15 @@ describe('a running build', () => {
   test('runs the next step once a pull request merges', async () => {
     const fakes = await started();
     recordTicket(fakes.store, 'core', '#12');
-    expect(JSON.parse(listRunnable(fakes).text)[0].prompt).toContain('Reference the ticket #12');
+    expect(JSON.parse(listRunnable(fakes).text)[0].prompt).toContain(
+      'Reference the ticket #12',
+    );
     markStarted(fakes.store, 'core', 'agent-1');
-    recordReport(fakes.store, 'core', { outcome: 'shipped', pullRequest: PULL_REQUEST, summary: 'Built.' });
+    recordReport(fakes.store, 'core', {
+      outcome: 'shipped',
+      pullRequest: PULL_REQUEST,
+      summary: 'Built.',
+    });
 
     expect(runnable(fakes)).toEqual([]);
     fakes.pullRequests.set(PULL_REQUEST, 'merged');
@@ -83,7 +95,10 @@ describe('a running build', () => {
     markStarted(fakes.store, 'core', 'agent-1');
     recordSessionEnd(fakes.store, 'agent-1');
 
-    expect(fakes.store.readSteps()[0]).toMatchObject({ status: 'failed', reason: 'The session ended without a report.' });
+    expect(fakes.store.readSteps()[0]).toMatchObject({
+      status: 'failed',
+      reason: 'The session ended without a report.',
+    });
     retry(fakes.store, 'core');
     expect(runnable(fakes)).toEqual(['core']);
   });
@@ -92,16 +107,24 @@ describe('a running build', () => {
     const fakes = await started();
     markStarted(fakes.store, 'core', 'agent-1');
 
-    expect(reconcile(fakes.store, ['agent-2']).text).toBe('Lost the sessions of core.');
+    expect(reconcile(fakes.store, ['agent-2']).text).toBe(
+      'Lost the sessions of core.',
+    );
     expect(fakes.store.readSteps()[0]?.status).toBe('failed');
   });
 
   test('completes a step the user confirms merged', async () => {
     const fakes = await started();
     markStarted(fakes.store, 'core', 'agent-1');
-    recordReport(fakes.store, 'core', { outcome: 'shipped', pullRequest: PULL_REQUEST, summary: '' });
+    recordReport(fakes.store, 'core', {
+      outcome: 'shipped',
+      pullRequest: PULL_REQUEST,
+      summary: '',
+    });
 
-    expect(confirmMerge(fakes.store, 'core').text).toBe('The core step is complete.');
+    expect(confirmMerge(fakes.store, 'core').text).toBe(
+      'The core step is complete.',
+    );
   });
 
   test('shows the plan in the band once it starts', async () => {

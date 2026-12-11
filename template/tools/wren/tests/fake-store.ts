@@ -1,5 +1,8 @@
 // The orchestrator's dependencies for the command tests, over an in-memory store.
-import type { BuildDeps, PullRequestState } from '../orchestrator/build-commands.ts';
+import type {
+  BuildDeps,
+  PullRequestState,
+} from '../orchestrator/build-commands.ts';
 import type { InterviewDeps } from '../orchestrator/interview-commands.ts';
 import { openStore } from '../orchestrator/store.ts';
 import type { ProjectKind, StateMode } from '../orchestrator/vocabulary.ts';
@@ -11,7 +14,10 @@ export type Fakes = InterviewDeps &
     readonly pullRequests: Map<string, PullRequestState>;
   };
 
-export const createFakes = (kind: ProjectKind, missing: readonly string[] | undefined = []): Fakes => {
+export const createFakes = (
+  kind: ProjectKind,
+  missing: readonly string[] | undefined = [],
+): Fakes => {
   const files = new Map<string, string>();
   const appliedModes: StateMode[] = [];
   const pullRequests = new Map<string, PullRequestState>();

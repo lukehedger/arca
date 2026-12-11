@@ -1,6 +1,6 @@
+import { type InterviewRecord, nextQuestion, progressOf } from './interview.ts';
 // What the orchestrator tells the agent that conducts an interview. It imports no Node module.
 import { INTERVIEWS } from './interviews/index.ts';
-import { type InterviewRecord, nextQuestion, progressOf } from './interview.ts';
 import type { Question } from './script.ts';
 import type { InterviewId, ProjectKind } from './vocabulary.ts';
 
@@ -14,12 +14,21 @@ export const TOOLS = {
 } as const;
 
 /** Answers from other complete interviews that shape this one, such as the state mode. */
-export type Decision = { readonly interview: InterviewId; readonly question: string; readonly answer: string };
+export type Decision = {
+  readonly interview: InterviewId;
+  readonly question: string;
+  readonly answer: string;
+};
 
-export const questionText = (interview: InterviewId, question: Question): string =>
+export const questionText = (
+  interview: InterviewId,
+  question: Question,
+): string =>
   [
     `Next question (${interview}/${question.id}): ${question.prompt}`,
-    ...(question.guidance === undefined ? [] : [`Guidance: ${question.guidance}`]),
+    ...(question.guidance === undefined
+      ? []
+      : [`Guidance: ${question.guidance}`]),
     ...(question.choices === undefined
       ? []
       : [
@@ -32,7 +41,8 @@ export const outputsText = (interview: InterviewId): string => {
   return [
     `Every question of the ${interview} interview has an answer. Write its outputs:`,
     ...script.outputs.map(
-      (output) => `- ${output.path}, starting from ${output.template}. ${output.instructions}`,
+      (output) =>
+        `- ${output.path}, starting from ${output.template}. ${output.instructions}`,
     ),
     'Write them in a worktree, as CLAUDE.md requires: call EnterWorktree first if the session is not in one.',
     `Then call ${TOOLS.complete} with interview "${interview}". It refuses while an output is missing or still holds a placeholder.`,
@@ -57,10 +67,19 @@ export const interviewBrief = (
     `If the user wants to stop, call ${TOOLS.pause}. The interview resumes at its next unanswered question.`,
     ...(decisions.length === 0
       ? []
-      : ['Decisions from the other interviews:', ...decisions.map((decision) => `- ${decision.interview}/${decision.question}: ${decision.answer}`)]),
+      : [
+          'Decisions from the other interviews:',
+          ...decisions.map(
+            (decision) =>
+              `- ${decision.interview}/${decision.question}: ${decision.answer}`,
+          ),
+        ]),
     ...(answered.length === 0
       ? []
-      : ['Answers so far:', ...answered.map(([question, answer]) => `- ${question}: ${answer}`)]),
+      : [
+          'Answers so far:',
+          ...answered.map(([question, answer]) => `- ${question}: ${answer}`),
+        ]),
     `Progress: ${progress.answered} of ${progress.total} questions answered.`,
     next === undefined ? outputsText(record.id) : questionText(record.id, next),
   ].join('\n\n');

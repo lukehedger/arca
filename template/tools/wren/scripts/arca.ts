@@ -56,16 +56,36 @@ const { positionals, values } = parseArgs({
   },
 });
 
-const run = (command: readonly string[], cwd: string): { readonly exitCode: number; readonly stdout: string } => {
-  const result = Bun.spawnSync([...command], { cwd, stdout: 'pipe', stderr: 'pipe' });
+const run = (
+  command: readonly string[],
+  cwd: string,
+): { readonly exitCode: number; readonly stdout: string } => {
+  const result = Bun.spawnSync([...command], {
+    cwd,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
   return { exitCode: result.exitCode, stdout: result.stdout.toString().trim() };
 };
 
-const missingOnMain = async (paths: readonly string[]): Promise<readonly string[] | undefined> => {
-  if (run(['git', 'fetch', '--quiet', 'origin', 'main'], PROJECT_ROOT).exitCode !== 0) return undefined;
-  const prefix = run(['git', 'rev-parse', '--show-prefix'], PROJECT_ROOT).stdout;
+const missingOnMain = async (
+  paths: readonly string[],
+): Promise<readonly string[] | undefined> => {
+  if (
+    run(['git', 'fetch', '--quiet', 'origin', 'main'], PROJECT_ROOT)
+      .exitCode !== 0
+  )
+    return undefined;
+  const prefix = run(
+    ['git', 'rev-parse', '--show-prefix'],
+    PROJECT_ROOT,
+  ).stdout;
   return paths.filter(
-    (path) => run(['git', 'cat-file', '-e', `origin/main:${prefix}${path}`], PROJECT_ROOT).exitCode !== 0,
+    (path) =>
+      run(
+        ['git', 'cat-file', '-e', `origin/main:${prefix}${path}`],
+        PROJECT_ROOT,
+      ).exitCode !== 0,
   );
 };
 
@@ -75,19 +95,30 @@ const PULL_REQUEST_STATES: Readonly<Record<string, PullRequestState>> = {
   CLOSED: 'closed',
 };
 
-const pullRequestState = async (url: string): Promise<PullRequestState | undefined> => {
-  const viewed = run(['gh', 'pr', 'view', url, '--json', 'state', '--jq', '.state'], PROJECT_ROOT);
+const pullRequestState = async (
+  url: string,
+): Promise<PullRequestState | undefined> => {
+  const viewed = run(
+    ['gh', 'pr', 'view', url, '--json', 'state', '--jq', '.state'],
+    PROJECT_ROOT,
+  );
   return viewed.exitCode === 0 ? PULL_REQUEST_STATES[viewed.stdout] : undefined;
 };
 
 const required = (value: string | undefined, name: string): string =>
   value === undefined || value === '' ? fail(`${name} is required.`) : value;
 
-const interviewIdAt = (index: number): NonNullable<ReturnType<typeof parseInterviewId>> =>
-  parseInterviewId(positionals[index] ?? '') ?? fail('Name an interview: domain, architecture, ticketing, sdlc or migration.');
+const interviewIdAt = (
+  index: number,
+): NonNullable<ReturnType<typeof parseInterviewId>> =>
+  parseInterviewId(positionals[index] ?? '') ??
+  fail(
+    'Name an interview: domain, architecture, ticketing, sdlc or migration.',
+  );
 
 const stepIdAt = (index: number): NonNullable<ReturnType<typeof parseStepId>> =>
-  parseStepId(positionals[index] ?? '') ?? fail('Name a step: core, shell, infra, pipelines or prepare-migration.');
+  parseStepId(positionals[index] ?? '') ??
+  fail('Name a step: core, shell, infra, pipelines or prepare-migration.');
 
 const interview = (deps: InterviewDeps): Result | Promise<Result> => {
   const action = positionals[1];
@@ -98,11 +129,22 @@ const interview = (deps: InterviewDeps): Result | Promise<Result> => {
     case 'redo':
       return changeInterview(deps, action, interviewIdAt(2));
     case 'answer':
-      return recordAnswer(deps, interviewIdAt(2), required(positionals[3], 'The question'), required(values.answer, '--answer'));
+      return recordAnswer(
+        deps,
+        interviewIdAt(2),
+        required(positionals[3], 'The question'),
+        required(values.answer, '--answer'),
+      );
     case 'complete':
-      return finishInterview(deps, interviewIdAt(2), required(values.cwd, '--cwd'));
+      return finishInterview(
+        deps,
+        interviewIdAt(2),
+        required(values.cwd, '--cwd'),
+      );
     default:
-      return refusal('Usage: interview <start|resume|pause|redo|answer|complete> <interview>');
+      return refusal(
+        'Usage: interview <start|resume|pause|redo|answer|complete> <interview>',
+      );
   }
 };
 
@@ -113,19 +155,30 @@ const build = (deps: BuildDeps): Result | Promise<Result> => {
     case 'runnable':
       return listRunnable(deps);
     case 'started':
-      return markStarted(deps.store, stepIdAt(2), required(values.agent, '--agent'));
+      return markStarted(
+        deps.store,
+        stepIdAt(2),
+        required(values.agent, '--agent'),
+      );
     case 'report':
       return recordReport(
         deps.store,
         stepIdAt(2),
         values.outcome === 'shipped'
-          ? { outcome: 'shipped', pullRequest: required(values['pull-request'], '--pull-request'), summary: values.summary }
+          ? {
+              outcome: 'shipped',
+              pullRequest: required(values['pull-request'], '--pull-request'),
+              summary: values.summary,
+            }
           : { outcome: 'blocked', reason: required(values.reason, '--reason') },
       );
     case 'ended':
       return recordSessionEnd(deps.store, required(values.agent, '--agent'));
     case 'reconcile':
-      return reconcile(deps.store, values.live.split(',').filter((id) => id !== ''));
+      return reconcile(
+        deps.store,
+        values.live.split(',').filter((id) => id !== ''),
+      );
     case 'sync':
       return syncReviews(deps);
     case 'merged':
@@ -133,9 +186,15 @@ const build = (deps: BuildDeps): Result | Promise<Result> => {
     case 'retry':
       return retry(deps.store, stepIdAt(2));
     case 'ticket':
-      return recordTicket(deps.store, stepIdAt(2), required(values.ticket, '--ticket'));
+      return recordTicket(
+        deps.store,
+        stepIdAt(2),
+        required(values.ticket, '--ticket'),
+      );
     default:
-      return refusal('Usage: build <start|runnable|started|report|ended|reconcile|sync|merged|retry|ticket>');
+      return refusal(
+        'Usage: build <start|runnable|started|report|ended|reconcile|sync|merged|retry|ticket>',
+      );
   }
 };
 

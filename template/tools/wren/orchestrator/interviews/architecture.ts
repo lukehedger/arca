@@ -1,6 +1,7 @@
 import type { InterviewScript } from '../script.ts';
 
-export const ARCHITECTURE_DECISIONS = '<!-- The architecture interview writes this section. -->';
+export const ARCHITECTURE_DECISIONS =
+  '<!-- The architecture interview writes this section. -->';
 
 export const architectureInterview = {
   id: 'architecture',
@@ -15,7 +16,8 @@ export const architectureInterview = {
       questions: [
         {
           id: 'state-mode',
-          prompt: 'Does the core keep state as an event stream or as a record guarded by a state machine?',
+          prompt:
+            'Does the core keep state as an event stream or as a record guarded by a state machine?',
           guidance:
             'Recommend event sourcing: append-only events remove write conflicts, give a complete audit trail and make commands idempotent. CRUD suits an entity whose history nobody needs.',
           choices: ['event-sourcing', 'crud'],
@@ -28,12 +30,14 @@ export const architectureInterview = {
       questions: [
         {
           id: 'synchronous-operations',
-          prompt: 'Which operations must answer the caller synchronously over the API?',
+          prompt:
+            'Which operations must answer the caller synchronously over the API?',
         },
         {
           id: 'asynchronous-flows',
           prompt: 'Which work happens after a decision, and what starts it?',
-          guidance: 'Such as a queue consumer, a durable function, a schedule or a callback from an external system.',
+          guidance:
+            'Such as a queue consumer, a durable function, a schedule or a callback from an external system.',
         },
         {
           id: 'callers',
@@ -51,8 +55,10 @@ export const architectureInterview = {
         },
         {
           id: 'services',
-          prompt: 'Which AWS services does the system need beyond the API, the functions and the table?',
-          guidance: 'Challenge each one. Every service the stack adds is one more thing to observe and secure.',
+          prompt:
+            'Which AWS services does the system need beyond the API, the functions and the table?',
+          guidance:
+            'Challenge each one. Every service the stack adds is one more thing to observe and secure.',
         },
         {
           id: 'service-levels',
@@ -60,7 +66,8 @@ export const architectureInterview = {
         },
         {
           id: 'retention',
-          prompt: 'How long must the system keep its data, and what must it delete?',
+          prompt:
+            'How long must the system keep its data, and what must it delete?',
         },
       ],
     },

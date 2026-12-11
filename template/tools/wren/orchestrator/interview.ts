@@ -1,6 +1,10 @@
 // The lifecycle of one interview. It imports no Node module, because the Claude Code mod imports it.
 import type { Gate, InterviewScript, Question } from './script.ts';
-import type { InterviewId, InterviewStatus, ProjectKind } from './vocabulary.ts';
+import type {
+  InterviewId,
+  InterviewStatus,
+  ProjectKind,
+} from './vocabulary.ts';
 
 /** Answers by question id. */
 export type Answers = Readonly<Record<string, string>>;
@@ -19,11 +23,20 @@ export type Outcome<Value> =
   | { readonly outcome: 'applied'; readonly value: Value }
   | { readonly outcome: 'refused'; readonly reason: string };
 
-const applied = <Value>(value: Value): Outcome<Value> => ({ outcome: 'applied', value });
+const applied = <Value>(value: Value): Outcome<Value> => ({
+  outcome: 'applied',
+  value,
+});
 
-const refused = <Value>(reason: string): Outcome<Value> => ({ outcome: 'refused', reason });
+const refused = <Value>(reason: string): Outcome<Value> => ({
+  outcome: 'refused',
+  reason,
+});
 
-export const notStarted = (id: InterviewId, script: InterviewScript): InterviewRecord => ({
+export const notStarted = (
+  id: InterviewId,
+  script: InterviewScript,
+): InterviewRecord => ({
   id,
   status: 'not-started',
   scriptVersion: script.version,
@@ -31,7 +44,11 @@ export const notStarted = (id: InterviewId, script: InterviewScript): InterviewR
   answers: {},
 });
 
-const gateHolds = (gate: Gate, answers: Answers, kind: ProjectKind): boolean => {
+const gateHolds = (
+  gate: Gate,
+  answers: Answers,
+  kind: ProjectKind,
+): boolean => {
   if ('projectKind' in gate) return gate.projectKind === kind;
   const answer = answers[gate.question];
   return answer !== undefined && gate.isOneOf.includes(answer);
@@ -45,14 +62,19 @@ export const applicableQuestions = (
 ): readonly Question[] =>
   script.sections
     .flatMap((section) => section.questions)
-    .filter((question) => question.when === undefined || gateHolds(question.when, answers, kind));
+    .filter(
+      (question) =>
+        question.when === undefined || gateHolds(question.when, answers, kind),
+    );
 
 export const nextQuestion = (
   script: InterviewScript,
   answers: Answers,
   kind: ProjectKind,
 ): Question | undefined =>
-  applicableQuestions(script, answers, kind).find((question) => answers[question.id] === undefined);
+  applicableQuestions(script, answers, kind).find(
+    (question) => answers[question.id] === undefined,
+  );
 
 export type Progress = { readonly answered: number; readonly total: number };
 
@@ -63,22 +85,33 @@ export const progressOf = (
 ): Progress => {
   const questions = applicableQuestions(script, record.answers, kind);
   return {
-    answered: questions.filter((question) => record.answers[question.id] !== undefined).length,
+    answered: questions.filter(
+      (question) => record.answers[question.id] !== undefined,
+    ).length,
     total: questions.length,
   };
 };
 
-export const isRequired = (script: InterviewScript, kind: ProjectKind): boolean =>
-  script.requiredFor.includes(kind);
+export const isRequired = (
+  script: InterviewScript,
+  kind: ProjectKind,
+): boolean => script.requiredFor.includes(kind);
 
-const staleScript = (script: InterviewScript, record: InterviewRecord): string | undefined =>
+const staleScript = (
+  script: InterviewScript,
+  record: InterviewRecord,
+): string | undefined =>
   record.scriptVersion === script.version
     ? undefined
     : `The ${script.title} script changed from version ${record.scriptVersion} to ${script.version} since the answers were given. Redo the interview.`;
 
-export const startInterview = (record: InterviewRecord): Outcome<InterviewRecord> => {
+export const startInterview = (
+  record: InterviewRecord,
+): Outcome<InterviewRecord> => {
   if (record.status !== 'not-started') {
-    return refused(`The ${record.id} interview is ${record.status}. ${hintFor(record.status, record.id)}`);
+    return refused(
+      `The ${record.id} interview is ${record.status}. ${hintFor(record.status, record.id)}`,
+    );
   }
   return applied({ ...record, status: 'in-progress' });
 };
@@ -88,16 +121,22 @@ export const resumeInterview = (
   record: InterviewRecord,
 ): Outcome<InterviewRecord> => {
   if (record.status === 'not-started' || record.status === 'complete') {
-    return refused(`The ${record.id} interview is ${record.status}. ${hintFor(record.status, record.id)}`);
+    return refused(
+      `The ${record.id} interview is ${record.status}. ${hintFor(record.status, record.id)}`,
+    );
   }
   const stale = staleScript(script, record);
   if (stale !== undefined) return refused(stale);
   return applied({ ...record, status: 'in-progress' });
 };
 
-export const pauseInterview = (record: InterviewRecord): Outcome<InterviewRecord> => {
+export const pauseInterview = (
+  record: InterviewRecord,
+): Outcome<InterviewRecord> => {
   if (record.status !== 'in-progress') {
-    return refused(`Only an interview in progress can pause. The ${record.id} interview is ${record.status}.`);
+    return refused(
+      `Only an interview in progress can pause. The ${record.id} interview is ${record.status}.`,
+    );
   }
   return applied({ ...record, status: 'paused' });
 };
@@ -108,7 +147,9 @@ export const redoInterview = (
   record: InterviewRecord,
 ): Outcome<InterviewRecord> => {
   if (record.status === 'not-started') {
-    return refused(`The ${record.id} interview has not started. Start it with /interview start ${record.id}.`);
+    return refused(
+      `The ${record.id} interview has not started. Start it with /interview start ${record.id}.`,
+    );
   }
   return applied({
     ...record,
@@ -128,7 +169,9 @@ export const answerQuestion = (
   answer: string,
 ): Outcome<InterviewRecord> => {
   if (record.status !== 'in-progress') {
-    return refused(`The ${record.id} interview is ${record.status}. ${hintFor(record.status, record.id)}`);
+    return refused(
+      `The ${record.id} interview is ${record.status}. ${hintFor(record.status, record.id)}`,
+    );
   }
   const stale = staleScript(script, record);
   if (stale !== undefined) return refused(stale);
@@ -136,14 +179,21 @@ export const answerQuestion = (
     (candidate) => candidate.id === questionId,
   );
   if (question === undefined) {
-    return refused(`The ${record.id} interview has no question ${questionId} that applies to this project.`);
+    return refused(
+      `The ${record.id} interview has no question ${questionId} that applies to this project.`,
+    );
   }
   const trimmed = answer.trim();
   if (trimmed === '') return refused(`The answer to ${questionId} is empty.`);
   if (question.choices !== undefined && !question.choices.includes(trimmed)) {
-    return refused(`The answer to ${questionId} must be one of ${question.choices.join(', ')}.`);
+    return refused(
+      `The answer to ${questionId} must be one of ${question.choices.join(', ')}.`,
+    );
   }
-  return applied({ ...record, answers: { ...record.answers, [questionId]: trimmed } });
+  return applied({
+    ...record,
+    answers: { ...record.answers, [questionId]: trimmed },
+  });
 };
 
 /** Completes an interview whose every applicable question has an answer. The caller checks the outputs. */
@@ -153,11 +203,15 @@ export const completeInterview = (
   kind: ProjectKind,
 ): Outcome<InterviewRecord> => {
   if (record.status !== 'in-progress') {
-    return refused(`The ${record.id} interview is ${record.status}. ${hintFor(record.status, record.id)}`);
+    return refused(
+      `The ${record.id} interview is ${record.status}. ${hintFor(record.status, record.id)}`,
+    );
   }
   const next = nextQuestion(script, record.answers, kind);
   if (next !== undefined) {
-    return refused(`The ${record.id} interview still needs an answer to ${next.id}.`);
+    return refused(
+      `The ${record.id} interview still needs an answer to ${next.id}.`,
+    );
   }
   return applied({ ...record, status: 'complete' });
 };

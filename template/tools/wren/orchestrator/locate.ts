@@ -4,7 +4,10 @@ import { realpathSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
 const git = (cwd: string, ...args: readonly string[]): string =>
-  execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  execFileSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
 
 export type Location = {
   /** Lives in the primary checkout, so a session in any worktree reads the same record. */
@@ -15,11 +18,20 @@ export type Location = {
 
 export const locate = (projectRoot: string): Location => {
   const real = realpathSync(projectRoot);
-  const prefix = relative(realpathSync(git(real, 'rev-parse', '--show-toplevel')), real);
-  const commonDirectory = git(real, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  const prefix = relative(
+    realpathSync(git(real, 'rev-parse', '--show-toplevel')),
+    real,
+  );
+  const commonDirectory = git(
+    real,
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-common-dir',
+  );
   const primaryRoot = join(dirname(commonDirectory), prefix);
   return {
     database: join(primaryRoot, '.arca', 'arca.db'),
-    projectRootOf: (cwd) => join(git(cwd, 'rev-parse', '--show-toplevel'), prefix),
+    projectRootOf: (cwd) =>
+      join(git(cwd, 'rev-parse', '--show-toplevel'), prefix),
   };
 };

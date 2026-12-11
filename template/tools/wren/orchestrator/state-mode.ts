@@ -4,7 +4,15 @@ import { join, relative } from 'node:path';
 import { type Decisions, hasBlocks, resolveBlocks } from './blocks.ts';
 import type { StateMode } from './vocabulary.ts';
 
-const SKIPPED = new Set(['node_modules', '.git', '.arca', '.turbo', 'cdk.out', '.stryker-tmp', 'worktrees']);
+const SKIPPED = new Set([
+  'node_modules',
+  '.git',
+  '.arca',
+  '.turbo',
+  'cdk.out',
+  '.stryker-tmp',
+  'worktrees',
+]);
 
 export const decisionsFor = (mode: StateMode): Decisions =>
   new Map([
@@ -17,17 +25,24 @@ const listFiles = async (directory: string): Promise<string[]> => {
   const nested = await Promise.all(
     entries.map((entry) => {
       const path = join(directory, entry.name);
-      if (entry.isDirectory()) return SKIPPED.has(entry.name) ? [] : listFiles(path);
+      if (entry.isDirectory())
+        return SKIPPED.has(entry.name) ? [] : listFiles(path);
       return entry.isFile() ? [path] : [];
     }),
   );
   return nested.flat();
 };
 
-export type Applied = { readonly changed: readonly string[]; readonly removed: readonly string[] };
+export type Applied = {
+  readonly changed: readonly string[];
+  readonly removed: readonly string[];
+};
 
 /** Keeps the chosen mode's blocks, deletes the other mode's and removes each file left empty. */
-export const applyStateMode = async (root: string, mode: StateMode): Promise<Applied> => {
+export const applyStateMode = async (
+  root: string,
+  mode: StateMode,
+): Promise<Applied> => {
   const decisions = decisionsFor(mode);
   const results = await Promise.all(
     (await listFiles(root)).map(async (path) => {
@@ -45,6 +60,9 @@ export const applyStateMode = async (root: string, mode: StateMode): Promise<App
     }),
   );
   const named = (action: 'changed' | 'removed'): string[] =>
-    results.filter((result) => result.action === action).map((result) => result.name).sort();
+    results
+      .filter((result) => result.action === action)
+      .map((result) => result.name)
+      .sort();
   return { changed: named('changed'), removed: named('removed') };
 };

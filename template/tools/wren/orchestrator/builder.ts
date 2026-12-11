@@ -1,6 +1,6 @@
+import { TOOLS } from './brief.ts';
 // What each build step asks of its wren session. It imports no Node module, because the Claude Code mod imports it.
 import { type StepRecord, STEPS } from './build-plan.ts';
-import { TOOLS } from './brief.ts';
 import type { ProjectKind, StepId } from './vocabulary.ts';
 
 const GOALS: Readonly<Record<StepId, (kind: ProjectKind) => string>> = {
@@ -29,7 +29,9 @@ const GOALS: Readonly<Record<StepId, (kind: ProjectKind) => string>> = {
     [
       'Build the GitHub Actions workflows that CONTRIBUTING.md describes: the checks on every pull request, the deployment of the stack in infra/ through each environment with its approvals, and the dependency updates.',
       ...(kind === 'migration'
-        ? ['The workflows live in .github/workflows/ at the repository root and carry the app directory as a prefix, as the existing CI workflow does. Each runs from the app directory and triggers only on changes inside it.']
+        ? [
+            'The workflows live in .github/workflows/ at the repository root and carry the app directory as a prefix, as the existing CI workflow does. Each runs from the app directory and triggers only on changes inside it.',
+          ]
         : []),
     ].join('\n'),
   'prepare-migration': () =>
@@ -53,6 +55,10 @@ export const builderPrompt = (step: StepRecord, kind: ProjectKind): string =>
   [
     `Step: ${step.id} (${STEPS[step.id].title}), attempt ${step.attempt}.`,
     GOALS[step.id](kind),
-    ...(step.ticket === undefined ? [] : [`Reference the ticket ${step.ticket} in the pull request, as the tickets skill describes.`]),
+    ...(step.ticket === undefined
+      ? []
+      : [
+          `Reference the ticket ${step.ticket} in the pull request, as the tickets skill describes.`,
+        ]),
     `Report with ${TOOLS.report} and step "${step.id}" when you are done.`,
   ].join('\n\n');

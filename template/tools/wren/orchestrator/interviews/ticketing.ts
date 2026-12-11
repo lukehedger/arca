@@ -36,7 +36,8 @@ export const ticketingInterview = {
         {
           id: 'jira-cli',
           prompt: 'Which Jira CLI do agents run, and how does it authenticate?',
-          guidance: 'Such as the Atlassian CLI, acli, or jira-cli. Never record a token. Name the environment variable that holds it.',
+          guidance:
+            'Such as the Atlassian CLI, acli, or jira-cli. Never record a token. Name the environment variable that holds it.',
           when: { question: 'tracker', isOneOf: ['jira'] },
         },
         {
@@ -61,7 +62,8 @@ export const ticketingInterview = {
         {
           id: 'ticket-reference',
           prompt: 'How does a pull request or commit reference its ticket?',
-          guidance: 'Such as "Closes #123" in the description or the key at the start of the title.',
+          guidance:
+            'Such as "Closes #123" in the description or the key at the start of the title.',
         },
       ],
     },
@@ -72,7 +74,16 @@ export const ticketingInterview = {
       template: 'tools/wren/orchestrator/templates/tickets-skill.md',
       instructions:
         'Copy the template to the output path and fill each placeholder from the answers. Give the exact commands to create, read, update and close a ticket with the chosen CLI.',
-      placeholders: ['<tracker>', '<create command>', '<read command>', '<update command>', '<close command>', '<ticket template>', '<ticket reference>', '<definition of done>'],
+      placeholders: [
+        '<tracker>',
+        '<create command>',
+        '<read command>',
+        '<update command>',
+        '<close command>',
+        '<ticket template>',
+        '<ticket reference>',
+        '<definition of done>',
+      ],
     },
   ],
 } as const satisfies InterviewScript;
