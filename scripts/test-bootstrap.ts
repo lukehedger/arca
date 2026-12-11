@@ -1,5 +1,6 @@
-// The acceptance test for arca. Bootstraps every profile, verifies the fresh copy, lays the account fixture over it,
-// verifies it again, then proves that deliberate architecture, domain and concurrency breakages fail the checks.
+// The acceptance test for arca. Bootstraps every profile, verifies the fresh copy, drives the orchestrator through the
+// architecture interview, lays the account fixture over it, verifies it again, then proves that deliberate
+// architecture, domain and concurrency breakages fail the checks.
 // Usage: bun scripts/test-bootstrap.ts [--profile <id>] [--keep]
 import { existsSync } from 'node:fs';
 import {
@@ -13,7 +14,11 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { parseArgs } from 'node:util';
-import { type Profile, renderFile, SCRIPT_PLACEHOLDERS, type State } from './bootstrap.ts';
+import { resolveBlocks } from '../template/tools/wren/orchestrator/blocks.ts';
+import { decisionsFor } from '../template/tools/wren/orchestrator/state-mode.ts';
+import type { StateMode as State } from '../template/tools/wren/orchestrator/vocabulary.ts';
+import { type Profile, renderFile, SCRIPT_PLACEHOLDERS } from './bootstrap.ts';
+import { exerciseOrchestrator } from './test-orchestrator.ts';
 
 const BOOTSTRAP = join(import.meta.dirname, 'bootstrap.ts');
 const FIXTURES = join(import.meta.dirname, 'fixtures');
@@ -82,14 +87,15 @@ const listFiles = async (directory: string): Promise<string[]> => {
 };
 
 // Lays a fixture over a bootstrapped project. The fixture replaces any file it also holds.
-const applyFixture = async (name: string, appRoot: string, profile: Profile): Promise<void> => {
+const applyFixture = async (name: string, appRoot: string, profile: Profile, state: State): Promise<void> => {
   const source = join(FIXTURES, name);
   for (const path of await listFiles(source)) {
     const file = relative(source, path);
     if (file === 'README.md') continue;
-    const content = renderFile(file, await readFile(path, 'utf8'), profile);
+    const rendered = renderFile(file, await readFile(path, 'utf8'), profile);
+    const content = rendered === undefined ? undefined : resolveBlocks(file, rendered, decisionsFor(state));
     const destination = join(appRoot, file);
-    if (content === undefined) {
+    if (content === undefined || content.trim() === '') {
       await rm(destination, { force: true });
       continue;
     }
@@ -107,8 +113,6 @@ const bootstrapArgs = (target: string, profile: ProfileCase): string[] => [
   NAME,
   '--owner',
   OWNER,
-  '--state',
-  profile.state,
   ...(profile.appDir === undefined ? [] : ['--migration', profile.appDir]),
 ];
 
@@ -126,10 +130,10 @@ const seedLegacyRepository = async (root: string): Promise<void> => {
   }
 };
 
-// Every marker and every script placeholder must be gone, and the other mode's files must be absent.
-const checkRendered = async (root: string, appRoot: string, profile: ProfileCase): Promise<void> => {
+// Every project-kind marker and every script placeholder must be gone. The state-mode blocks wait for the architecture interview.
+const checkRendered = async (root: string, appRoot: string): Promise<void> => {
   const files = [...(await listFiles(appRoot)), ...(await listFiles(join(root, '.github')))];
-  const marker = /^\s*(<!--\s*(if: [a-z-]+|end)\s*-->|\/\/\s*(if: [a-z-]+|end)|#\s*(if: [a-z-]+|end))\s*$/m;
+  const marker = /^\s*(<!--\s*if: (greenfield|migration)\s*-->|\/\/\s*if: (greenfield|migration)|#\s*if: (greenfield|migration))\s*$/m;
   for (const path of files) {
     if (path.includes('/.github/') && relative(root, path) in LEGACY_FILES) continue;
     const content = await readFile(path, 'utf8');
@@ -137,11 +141,6 @@ const checkRendered = async (root: string, appRoot: string, profile: ProfileCase
     for (const placeholder of SCRIPT_PLACEHOLDERS) {
       check(!content.includes(placeholder), `${relative(root, path)} still holds ${placeholder}`);
     }
-  }
-
-  const otherMode = profile.state === 'crud' ? 'event-sourcing' : 'crud';
-  for (const path of [`packages/store/${otherMode}.ts`, `packages/gate/${otherMode}.ts`]) {
-    check(!existsSync(join(appRoot, path)), `${path} belongs to the other mode but was copied`);
   }
 };
 
@@ -448,7 +447,7 @@ const testProfile = async (profile: ProfileCase): Promise<string> => {
 
 const testProfileIn = async (root: string, profile: ProfileCase): Promise<void> => {
   const appRoot = profile.appDir === undefined ? root : join(root, profile.appDir);
-  const config: Profile = { name: NAME, title: NAME, owner: OWNER, state: profile.state, appDir: profile.appDir };
+  const config: Profile = { name: NAME, title: NAME, owner: OWNER, appDir: profile.appDir };
   await mustPass('git init', ['git', 'init', '--quiet'], root);
 
   await step('bootstrap refuses to overwrite', async () => {
@@ -468,7 +467,7 @@ const testProfileIn = async (root: string, profile: ProfileCase): Promise<void> 
   await step('bootstrap', async () => {
     const args = [...bootstrapArgs(root, profile), ...(profile.appDir === undefined ? [] : ['--skip-existing'])];
     await mustPass('Bootstrap', args, root);
-    await checkRendered(root, appRoot, profile);
+    await checkRendered(root, appRoot);
     await checkAutomation(root, profile);
   });
 
@@ -485,8 +484,12 @@ const testProfileIn = async (root: string, profile: ProfileCase): Promise<void> 
     await mustPass('bun run test:mod', ['bun', 'run', 'test:mod'], join(appRoot, 'tools/wren'));
   });
 
+  await step('the orchestrator records the interviews and gates the build', () =>
+    exerciseOrchestrator({ run, check }, appRoot, profile.appDir === undefined ? 'greenfield' : 'migration', profile.state),
+  );
+
   await step('account fixture verifies and kills its mutants', async () => {
-    await applyFixture('account', appRoot, config);
+    await applyFixture('account', appRoot, config, profile.state);
     await mustPass('bun install', ['bun', 'install'], appRoot);
     await mustPass('bun verify', ['bun', 'verify'], appRoot);
     await mustPass('bun mutation', ['bun', 'mutation'], appRoot);
