@@ -6,3 +6,6 @@ reports
 
 # The types the Claude Code engine writes when it loads a plugin
 **/.claude-plugin/types/
+
+# The orchestrator records the interviews and the build here
+.arca

@@ -1,30 +1,20 @@
-// Copies template/ into a project: resolves the conditional blocks, fills the script placeholders and places the automation.
-// Usage: bun scripts/bootstrap.ts --target <dir> --name <project> --owner <owner> --state <event-sourcing|crud> [--title <Project>] [--migration <app-dir>] [--skip-existing]
+// Copies template/ into a project: resolves the project-kind blocks, fills the script placeholders and places the automation.
+// The architecture interview decides the state mode later, so the event-sourcing and crud blocks stay as written.
+// Usage: bun scripts/bootstrap.ts --target <dir> --name <project> --owner <owner> [--title <Project>] [--migration <app-dir>] [--skip-existing]
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, extname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-
-export type Flag = 'greenfield' | 'migration' | 'event-sourcing' | 'crud';
-
-export type State = 'event-sourcing' | 'crud';
+import { type Decisions, resolveBlocks } from '../template/tools/wren/orchestrator/blocks.ts';
 
 export type Profile = {
   readonly name: string;
   readonly title: string;
   readonly owner: string;
-  readonly state: State;
   // Set for a migration: the directory inside the existing repository that holds the new implementation.
   readonly appDir: string | undefined;
 };
-
-const FLAGS: ReadonlySet<string> = new Set<Flag>([
-  'greenfield',
-  'migration',
-  'event-sourcing',
-  'crud',
-]);
 
 // The placeholders the script fills. The agent fills the domain placeholders during the interview.
 export const SCRIPT_PLACEHOLDERS = [
@@ -46,10 +36,10 @@ export const AGENT_PLACEHOLDERS = [
   '<routing config>',
 ] as const;
 
-export const flagsOf = (profile: Profile): ReadonlySet<Flag> =>
-  new Set<Flag>([
-    profile.appDir === undefined ? 'greenfield' : 'migration',
-    profile.state,
+export const decisionsOf = (profile: Profile): Decisions =>
+  new Map([
+    ['greenfield', profile.appDir === undefined],
+    ['migration', profile.appDir !== undefined],
   ]);
 
 export const placeholdersOf = (
@@ -63,71 +53,6 @@ export const placeholdersOf = (
   '<app-root>': profile.appDir ?? '.',
   '<workflow-prefix>': profile.appDir === undefined ? '' : `${profile.appDir}-`,
 });
-
-type MarkerStyle = 'html' | 'slash' | 'hash';
-
-const STYLE_BY_EXTENSION: Readonly<Record<string, MarkerStyle>> = {
-  '.md': 'html',
-  '.ts': 'slash',
-  '.yml': 'hash',
-  '.yaml': 'hash',
-};
-
-const STYLE_BY_NAME: Readonly<Record<string, MarkerStyle>> = {
-  CODEOWNERS: 'hash',
-  '.gitignore': 'hash',
-};
-
-const MARKER: Readonly<Record<MarkerStyle, RegExp>> = {
-  html: /^\s*<!--\s*(if: [a-z-]+|end)\s*-->\s*$/,
-  slash: /^\s*\/\/\s*(if: [a-z-]+|end)\s*$/,
-  hash: /^\s*#\s*(if: [a-z-]+|end)\s*$/,
-};
-
-const markerStyleOf = (path: string): MarkerStyle | undefined =>
-  STYLE_BY_NAME[basename(path)] ?? STYLE_BY_EXTENSION[extname(path)];
-
-// A block runs from an `if` marker to the next `if` marker or `end` marker. Blocks do not nest.
-export const resolveBlocks = (
-  path: string,
-  text: string,
-  flags: ReadonlySet<Flag>,
-): string => {
-  const style = markerStyleOf(path);
-  if (style === undefined) return text;
-
-  const kept: string[] = [];
-  let block: Flag | undefined;
-  let lineNumber = 0;
-  for (const line of text.split('\n')) {
-    lineNumber++;
-    const marker = MARKER[style].exec(line)?.[1];
-    if (marker === undefined) {
-      if (block === undefined || flags.has(block)) kept.push(line);
-      continue;
-    }
-    if (marker === 'end') {
-      if (block === undefined) {
-        throw new Error(`${path}:${lineNumber}: end marker outside a block`);
-      }
-      block = undefined;
-      continue;
-    }
-    const flag = marker.slice('if: '.length);
-    if (!FLAGS.has(flag)) {
-      throw new Error(`${path}:${lineNumber}: unknown flag ${flag}`);
-    }
-    block = flag as Flag;
-  }
-  if (block !== undefined) {
-    throw new Error(`${path}: the ${block} block has no end marker`);
-  }
-
-  return kept
-    .join('\n')
-    .replace(/^\n+/, '')
-    .replace(/\n{3,}/g, '\n\n');
-};
 
 export const fillPlaceholders = (
   path: string,
@@ -144,13 +69,13 @@ export const fillPlaceholders = (
     return current;
   }, text);
 
-// Undefined means the file belongs to the other mode, so the project does not receive it.
+// Undefined means the file belongs to the other project kind, so the project does not receive it.
 export const renderFile = (
   path: string,
   text: string,
   profile: Profile,
 ): string | undefined => {
-  const resolved = resolveBlocks(path, text, flagsOf(profile));
+  const resolved = resolveBlocks(path, text, decisionsOf(profile));
   if (resolved.trim() === '') return undefined;
 
   return fillPlaceholders(path, resolved, placeholdersOf(profile));
@@ -203,7 +128,6 @@ const main = async (): Promise<void> => {
       name: { type: 'string' },
       title: { type: 'string' },
       owner: { type: 'string' },
-      state: { type: 'string' },
       migration: { type: 'string' },
       'skip-existing': { type: 'boolean', default: false },
     },
@@ -215,10 +139,6 @@ const main = async (): Promise<void> => {
     fail(`--name must be lower-case kebab-case, such as order-service, not ${name}`);
   }
   const owner = values.owner ?? fail('--owner is required, such as @org/team');
-  const state = values.state;
-  if (state !== 'event-sourcing' && state !== 'crud') {
-    fail('--state must be event-sourcing or crud');
-  }
   const appDir = values.migration;
   if (appDir !== undefined && !APP_DIR.test(appDir)) {
     fail(`--migration must be a single directory name, not ${appDir}`);
@@ -228,7 +148,6 @@ const main = async (): Promise<void> => {
     name,
     title: values.title ?? name,
     owner,
-    state: state as State,
     appDir,
   };
 

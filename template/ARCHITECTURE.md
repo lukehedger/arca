@@ -190,6 +190,12 @@ Common changes are additive and touch a small, predictable set of places. A chan
 - **New rule** - a check that enforces it and a row in the anti-pattern table. [docs/fitness-functions.md](docs/fitness-functions.md) says how.
 - **Shared code** - an existing package where it fits. Create a package only for a distinct responsibility.
 
+## Decisions
+
+The architecture interview records the decisions this project made within the rules above: its synchronous operations, its asynchronous flows, its callers, its accounts, its AWS services, its service levels and its data retention.
+
+<!-- The architecture interview writes this section. -->
+
 ## Anti-patterns
 
 Each row names the check that catches the anti-pattern. A row marked review has no check yet, so a reviewer must catch it. Replace review with a check wherever one is possible. [docs/fitness-functions.md](docs/fitness-functions.md) says how.
