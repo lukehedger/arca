@@ -241,6 +241,17 @@ const addInvariant = async (appRoot: string): Promise<void> => {
 
 const breakagesFor = (state: State): readonly Breakage[] => [
   {
+    name: 'orchestration: the build gate lets the build start before every interview is complete',
+    files: ['tools/wren/orchestrator/build-plan.ts'],
+    expected: '(fail) the build gate > refuses until every required interview is complete',
+    apply: (appRoot) =>
+      edit(
+        join(appRoot, 'tools/wren/orchestrator/build-plan.ts'),
+        "(id) => interviews[id].status !== 'complete',",
+        "(id) => interviews[id].status === 'not-started',",
+      ),
+  },
+  {
     name: 'isolation: the guard lets an edit into the primary checkout',
     files: ['tools/wren/worktree/guard.ts'],
     expected: '(fail) pathRefusal > refuses a repository file before the worktree',
