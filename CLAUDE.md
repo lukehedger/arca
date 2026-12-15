@@ -21,7 +21,7 @@ Follow these steps when the user asks you to bootstrap a project with arca. The 
    - Commit the copy and push `main` to `origin`. wren makes every change in a worktree from `origin/main`, so `main` must be there before the first interview writes its outputs.
    - Open Claude Code in the project root. The band above the prompt shows the progress of the interviews and `/arca` opens the detail.
    - Run `/interview start <interview>` for each of `domain`, `architecture`, `ticketing` and `sdlc`, plus `migration` for a migration, in any order. An interview pauses with `/interview pause`, resumes at its next unanswered question with `/interview resume` and starts again with `/interview redo`. Each one writes its outputs in a worktree. Merge them to `main`.
-   - Run `/build start` once a starting step's interviews are complete and their outputs are on `origin/main` (`domain` and `architecture` for `core`, or `migration` for `prepare-migration`). When `ticketing` is complete it offers one ticket per build step. Each step waits for its own required interviews and runs as a wren session in its own worktree.
+   - Run `/build start` once a starting step's interviews are complete and their outputs are on `origin/main` (`domain` and `architecture` for `core`, or `migration` for `prepare-migration`). When `ticketing` is complete it offers one ticket per build step. Each step waits for its own required interviews and runs as a wren session in its own worktree. When a step's pull request merges, the band marks the next step ready. Run `/build` to start it, or `/build auto on` to start each ready step as it becomes ready. `README.md` in the copy lists the other `/build` commands.
 
    Ask before you run any command that touches AWS.
 

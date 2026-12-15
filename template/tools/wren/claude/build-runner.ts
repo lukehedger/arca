@@ -1,8 +1,9 @@
 import type { EngineInterface } from 'claude-code';
 import { BUILDER_DUTIES } from '../orchestrator/builder.ts';
-import { option, parseRunnable, runArca } from './arca-cli.ts';
+import type { Claim } from '../orchestrator/rpc.ts';
+import { type Answer, callArca } from './arca-cli.ts';
 import { refreshOriginMain } from './git.ts';
-import { refreshDisplay } from './progress.tsx';
+import { isWatching } from './progress.tsx';
 
 // Each build step runs as a background subagent of the builder type, which Claude Code isolates in its own worktree.
 
@@ -29,10 +30,32 @@ export async function registerBuilder($: EngineInterface): Promise<string> {
   return agent;
 }
 
-/** A session can end before its step records it as running, so each end is kept for the spawn to see. */
+/** The sessions bound to a step, so the end of any other session runs no process. */
+const knownBuilders = new Set<string>();
+
+/** Ends of unknown sessions, which a spawn still in flight may own. Only the latest few can be in flight. */
 const endedAgents = new Set<string>();
 
-/** The tail of the spawns in flight. A second spawn waits for it, so it sees the steps the first one started. */
+const ENDED_AGENTS_KEPT = 32;
+
+const rememberEnd = (agentId: string): void => {
+  endedAgents.add(agentId);
+  for (const oldest of endedAgents) {
+    if (endedAgents.size <= ENDED_AGENTS_KEPT) break;
+    endedAgents.delete(oldest);
+  }
+};
+
+/** Knows the builders that outlived a reload of the mod. */
+export const recordLiveBuilders = (
+  agents: readonly { readonly id: string; readonly type: string }[],
+  builder: string,
+): void => {
+  for (const agent of agents)
+    if (agent.type === builder) knownBuilders.add(agent.id);
+};
+
+/** The tail of the spawns in flight. A second spawn waits for it, so it sees the steps the first one claimed. */
 let spawning: Promise<unknown> = Promise.resolve();
 
 const oneAtATime = <Value>(work: () => Promise<Value>): Promise<Value> => {
@@ -47,88 +70,92 @@ export async function recordAgentEnd(
   agentId: string,
   builder: string,
 ): Promise<void> {
-  endedAgents.add(agentId);
+  if (knownBuilders.delete(agentId)) {
+    await callArca($, { action: 'build.ended', agentId });
+    return;
+  }
   const agent = (await $.agent.list()).find(
     (candidate) => candidate.id === agentId,
   );
-  // A session gone from the list may have been a builder, and the store ignores one that owns no step.
-  if (agent !== undefined && agent.type !== builder) return;
-  await runArca($, ['build', 'ended', option('agent', agentId)]);
-  await refreshDisplay($);
+  // A listed session of another type is never a builder. An unlisted one may be a builder whose spawn has not bound it.
+  if (agent === undefined || agent.type === builder) rememberEnd(agentId);
 }
 
-type RunnableStep = {
-  readonly step: string;
-  readonly prompt: string;
-  readonly description: string;
-};
-
-async function startStep(
+async function startClaim(
   $: EngineInterface,
   builder: string,
-  step: RunnableStep,
+  claim: Claim,
 ): Promise<string> {
   const spawned = await $.agent.spawn({
     subagentType: builder,
-    prompt: step.prompt,
-    description: step.description,
+    prompt: claim.prompt,
+    description: claim.description,
   });
-  if (spawned.deny !== undefined || spawned.agentId === undefined)
-    return `The ${step.step} step did not start: ${spawned.deny ?? 'Claude Code gave no agent id.'}`;
-  const started = await runArca($, [
-    'build',
-    'started',
-    step.step,
-    option('agent', spawned.agentId),
-  ]);
-  if (!started.isOk) return started.text;
-  if (endedAgents.has(spawned.agentId)) {
-    const ended = await runArca($, [
-      'build',
-      'ended',
-      option('agent', spawned.agentId),
-    ]);
-    return `The ${step.step} step's session ${spawned.agentId} ended as it started. ${ended.text}`;
+  if (spawned.deny !== undefined || spawned.agentId === undefined) {
+    const reason = spawned.deny ?? 'Claude Code gave no agent id.';
+    await callArca($, { action: 'build.release', claims: [claim], reason });
+    return `The ${claim.step} step did not start: ${reason}`;
   }
-  return `Started the ${step.step} step in session ${spawned.agentId}.`;
+  const started = await callArca($, {
+    action: 'build.started',
+    step: claim.step,
+    claimId: claim.claimId,
+    agentId: spawned.agentId,
+  });
+  if (!started.isOk) return started.text;
+  if (endedAgents.delete(spawned.agentId)) {
+    const ended = await callArca($, {
+      action: 'build.ended',
+      agentId: spawned.agentId,
+    });
+    return `The ${claim.step} step's session ${spawned.agentId} ended as it started. ${ended.text}`;
+  }
+  knownBuilders.add(spawned.agentId);
+  return `Started the ${claim.step} step in session ${spawned.agentId}.`;
 }
 
-async function spawnSteps(
+/** Spawns a session for each claim the orchestrator answered with, and gives every claim back when none can start. */
+async function spawnClaims(
   $: EngineInterface,
   builder: string,
+  answer: Answer,
 ): Promise<string> {
-  const listed = await runArca($, ['build', 'runnable']);
-  if (!listed.isOk) return listed.text;
-  const steps = parseRunnable(listed.text);
-  if (steps.length === 0) return 'No step can start yet.';
+  const lines = answer.text === '' ? [] : [answer.text];
+  if (answer.claims.length === 0) return lines.join('\n');
   const refusal = await refreshOriginMain($, $.plugin.root);
-  if (refusal !== undefined) return `${refusal} No step started.`;
-  const lines: string[] = [];
-  for (const step of steps) lines.push(await startStep($, builder, step));
+  if (refusal !== undefined) {
+    await callArca($, {
+      action: 'build.release',
+      claims: [...answer.claims],
+      reason: refusal,
+    });
+    return [...lines, `${refusal} No step started.`].join('\n');
+  }
+  for (const claim of answer.claims)
+    lines.push(await startClaim($, builder, claim));
   return lines.join('\n');
 }
 
-/** Starts a session for every step whose dependencies are complete, and names each one it started. */
-export function spawnRunnable(
+/** Asks the orchestrator, then starts a session for each step it claimed, one call at a time. */
+export function runAndSpawn(
   $: EngineInterface,
   builder: string,
-): Promise<string> {
+  ask: () => Promise<Answer>,
+): Promise<{ readonly answer: Answer; readonly text: string }> {
   return oneAtATime(async () => {
-    const answer = await spawnSteps($, builder);
-    await refreshDisplay($);
-    return answer;
+    const answer = await ask();
+    return { answer, text: await spawnClaims($, builder, answer) };
   });
 }
 
-/** Completes the steps whose pull requests merged, then starts the steps that waited on them. */
-export function continueBuild(
+/** The periodic tick runs no process unless the last answer named work for it, such as a pull request in review. */
+export async function tickBuild(
   $: EngineInterface,
   builder: string,
-): Promise<string> {
-  return oneAtATime(async () => {
-    const synced = await runArca($, ['build', 'sync']);
-    const spawned = await spawnSteps($, builder);
-    await refreshDisplay($);
-    return `${synced.text}\n${spawned}`;
-  });
+): Promise<void> {
+  if (!(await isWatching($))) return;
+  const { text } = await runAndSpawn($, builder, () =>
+    callArca($, { action: 'build.tick' }),
+  );
+  if (text !== '') $.ui.toast(text);
 }

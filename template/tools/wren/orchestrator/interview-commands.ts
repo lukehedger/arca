@@ -21,6 +21,7 @@ import {
   startInterview,
 } from './interview.ts';
 import { INTERVIEWS } from './interviews/index.ts';
+import { ok, type Result, refusal } from './result.ts';
 import type { Applied } from './state-mode.ts';
 import type { Output, Store } from './store.ts';
 import {
@@ -50,12 +51,6 @@ export type InterviewDeps = {
 export type CheckScript = 'lint' | 'types';
 
 export type ScriptRun = { readonly exitCode: number; readonly output: string };
-
-export type Result = { readonly exitCode: 0 | 1; readonly text: string };
-
-export const ok = (text: string): Result => ({ exitCode: 0, text });
-
-export const refusal = (text: string): Result => ({ exitCode: 1, text });
 
 export const readInterviews = (
   store: Store,
@@ -97,13 +92,23 @@ const save = (
   return outcome.value;
 };
 
+/** The mod hands the brief to the model, which asks the questions. */
 const briefed = (
   deps: InterviewDeps,
   saved: Result | InterviewRecord,
 ): Result =>
   'exitCode' in saved
     ? saved
-    : ok(interviewBrief(saved, deps.kind, decisionsFor(deps.store, saved.id)));
+    : ok(
+        `The ${saved.id} interview is in progress. Claude asks its questions next.`,
+        {
+          brief: interviewBrief(
+            saved,
+            deps.kind,
+            decisionsFor(deps.store, saved.id),
+          ),
+        },
+      );
 
 export type InterviewAction = 'start' | 'resume' | 'pause' | 'redo';
 

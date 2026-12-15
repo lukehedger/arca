@@ -1,129 +1,8 @@
-import type { AgentInfo, On } from 'claude-code';
-import { describe, type Engine, expect, mock, test } from 'claude-code/testing';
-
-type CliAnswer = {
-  readonly exitCode: number;
-  readonly stdout?: string;
-  readonly stderr?: string;
-};
-
-const DISPLAY = JSON.stringify({
-  band: 'arca interviews 1/4 · domain complete · architecture 2/9 · ticketing not started · sdlc not started',
-  pane: '## Interviews (greenfield)',
-});
-
-const RUNNABLE = JSON.stringify([
-  {
-    step: 'core',
-    description: 'Build core',
-    prompt: 'Step: core (Build core), attempt 1.',
-  },
-]);
-
-const typed = (command: string, args: string) => ({
-  command,
-  args,
-  origin: { kind: 'composer' as const },
-  presentation: { isFullscreen: false, columns: 120 },
-});
-
-/** Answers the orchestrator CLI by its arguments, as the store would, and records each call. */
-const answerCli = (
-  on: On,
-  answers: Readonly<Record<string, CliAnswer>> = {},
-  calls: string[] = [],
-): string[] => {
-  on('process.run', (_$, e) => {
-    const [, script = '', ...args] = e.argv;
-    const isCli = script.endsWith('/scripts/arca.ts');
-    if (isCli) calls.push(args.join(' '));
-    const key = args.slice(0, 2).join(' ');
-    const answer = isCli
-      ? (answers[key] ??
-        (key === 'display'
-          ? { exitCode: 0, stdout: DISPLAY }
-          : { exitCode: 0, stdout: 'ok' }))
-      : { exitCode: 0 };
-    return {
-      value: {
-        exitCode: answer.exitCode,
-        isStderrTruncated: false,
-        isStdoutTruncated: false,
-        stderr: answer.stderr ?? '',
-        stdout: answer.stdout ?? '',
-      },
-    };
-  });
-  return calls;
-};
-
-/** Stands for the engine beneath the session start, recording what the mod registers. */
-const answerSession = (
-  on: On,
-  agents: readonly { readonly id: string; readonly type: string }[] = [],
-): {
-  readonly commands: string[];
-  readonly tools: string[];
-  readonly agents: string[];
-} => {
-  const registered = {
-    commands: [] as string[],
-    tools: [] as string[],
-    agents: [] as string[],
-  };
-  on('session.start', (_$, e) => ({ cwd: e.cwd }));
-  on('session.cwd', () => ({ value: '/repo' }));
-  on('agent.list', () => ({
-    value: agents.map((agent): AgentInfo => ({
-      ...agent,
-      cwd: '/repo',
-      description: agent.type,
-      hasRow: true,
-      kind: 'local_agent',
-      label: agent.type,
-      startTime: 0,
-      status: 'running',
-      taskStatus: 'running',
-      tokenCount: 0,
-      tokenSamples: [],
-    })),
-  }));
-  on('fs.read', () => ({ value: '---\nname: wren\n---\nYou are wren.' }));
-  on('command.register', (_$, e) => {
-    registered.commands.push(e.name);
-    return { value: { command: e.name } };
-  });
-  on('tool.register', (_$, e) => {
-    registered.tools.push(e.name);
-    return { value: { tool: `mcp__wren__${e.name}` } };
-  });
-  on('agent.register', (_$, e) => {
-    registered.agents.push(`${e.name} ${e.isolation ?? 'shared'}`);
-    return { value: { agent: `wren:${e.name}` } };
-  });
-  return registered;
-};
-
-const startSession = async (
-  $: Engine,
-  on: On,
-  answers: Readonly<Record<string, CliAnswer>> = {},
-  agents: readonly { readonly id: string; readonly type: string }[] = [],
-  log: string[] = [],
-) => {
-  const registered = answerSession(on, agents);
-  const calls = answerCli(on, answers, log);
-  const clock = mock.clock(on);
-  await $.session.start({
-    cwd: '/repo',
-    surface: 'terminal',
-    isInteractive: true,
-  });
-  return { registered, calls, clock };
-};
+import { describe, expect, test } from 'claude-code/testing';
+import { startSession, typed } from './fake-engine.ts';
 
 describe('the orchestrator mod', () => {
-  test('registers its commands, tools and the builder agent, which runs in a worktree', async ($, on) => {
+  test('registers its commands, tools and the builder agent, and reconciles in one call', async ($, on) => {
     const { registered, calls } = await startSession($, on);
 
     expect(registered.commands).toEqual(['interview', 'build', 'arca']);
@@ -136,7 +15,7 @@ describe('the orchestrator mod', () => {
       'build_run',
     ]);
     expect(registered.agents).toEqual(['builder worktree']);
-    expect(calls).toEqual(['build reconcile --live=', 'display']);
+    expect(calls).toEqual([{ action: 'build.reconcile', liveAgentIds: [] }]);
   });
 
   test('starts an interview by handing its brief to the model', async ($, on) => {
@@ -146,9 +25,11 @@ describe('the orchestrator mod', () => {
       return { text: e.text };
     });
     const { calls, clock } = await startSession($, on, {
-      'interview start': {
-        exitCode: 0,
-        stdout: 'Conduct the Domain interview.',
+      answers: {
+        'interview.change': {
+          text: 'The domain interview is in progress. Claude asks its questions next.',
+          brief: 'Conduct the Domain interview.',
+        },
       },
     });
 
@@ -159,87 +40,20 @@ describe('the orchestrator mod', () => {
       'The domain interview is in progress. Claude asks its questions next.',
     );
     expect(submitted).toEqual(['Conduct the Domain interview.']);
-    expect(calls).toContain('interview start domain');
-  });
-
-  test('refuses the build while a starting step waits for its interviews and spawns nothing', async ($, on) => {
-    const gate =
-      'No build step can start yet. The core step waits for architecture.';
-    const spawned: string[] = [];
-    on('agent.spawn', (_$, e) => {
-      spawned.push(e.prompt);
-      return { model: 'opus', agentId: 'agent-1' };
+    expect(calls.at(-1)).toEqual({
+      action: 'interview.change',
+      change: 'start',
+      interview: 'domain',
     });
-    await startSession($, on, { 'build start': { exitCode: 1, stderr: gate } });
-
-    const result = await $.command.run(typed('build', 'start'));
-
-    expect(result.text).toBe(gate);
-    expect(spawned).toEqual([]);
-  });
-
-  test('spawns a builder for each runnable step', async ($, on) => {
-    const spawned: string[] = [];
-    // Only the engine sets the agent id, so a spawn answered here starts no session.
-    on('agent.spawn', (_$, e) => {
-      spawned.push(`${e.description}: ${e.prompt}`);
-      return { model: 'opus' };
-    });
-    const { calls } = await startSession($, on, {
-      'build start': {
-        exitCode: 0,
-        stdout: JSON.stringify({
-          message: 'Started the build plan.',
-          offerTickets: false,
-        }),
-      },
-      'build runnable': { exitCode: 0, stdout: RUNNABLE },
-    });
-
-    const result = await $.command.run(typed('build', 'start'));
-
-    expect(spawned).toEqual([
-      'Build core: Step: core (Build core), attempt 1.',
-    ]);
-    expect(calls.filter((call) => call.startsWith('build started'))).toEqual(
-      [],
-    );
-    expect(result.text).toBe(
-      'Started the build plan.\nThe core step did not start: Claude Code gave no agent id.',
-    );
-  });
-
-  test('offers tickets before the steps start once the ticketing interview is complete', async ($, on) => {
-    const submitted: string[] = [];
-    on('prompt.submit', (_$, e) => {
-      submitted.push(e.text);
-      return { text: e.text };
-    });
-    const { calls, clock } = await startSession($, on, {
-      'build start': {
-        exitCode: 0,
-        stdout: JSON.stringify({
-          message: 'Started the build plan.',
-          offerTickets: true,
-        }),
-      },
-    });
-
-    const result = await $.command.run(typed('build', 'start'));
-    await clock.advance(1);
-
-    expect(result.text).toBe(
-      'Started the build plan. Claude offers to track the steps as tickets before they start.',
-    );
-    expect(submitted[0]).toContain('mcp__wren__build_ticket');
-    expect(calls).not.toContain('build runnable');
   });
 
   test('records an answer and refuses one the orchestrator refuses', async ($, on) => {
     await startSession($, on, {
-      'interview answer': {
-        exitCode: 1,
-        stderr: 'The answer to tracker must be one of github, jira.',
+      answers: {
+        'interview.answer': {
+          isOk: false,
+          text: 'The answer to tracker must be one of github, jira.',
+        },
       },
     });
 
@@ -255,41 +69,7 @@ describe('the orchestrator mod', () => {
     );
   });
 
-  test('fails the step of a build session that ends without a report', async ($, on) => {
-    on('turn.complete', (_$, e) => ({ text: e.answer }));
-    const { calls } = await startSession($, on);
-
-    await $.turn.complete({
-      answer: 'done',
-      durationMs: 1,
-      isAborted: false,
-      turnId: 't1',
-      agentId: 'agent-1',
-      reason: 'answer',
-    });
-
-    expect(calls).toContain('build ended --agent=agent-1');
-  });
-
-  test('leaves the build alone when a session of another type ends', async ($, on) => {
-    on('turn.complete', (_$, e) => ({ text: e.answer }));
-    const { calls } = await startSession($, on, {}, [
-      { id: 'agent-explore', type: 'Explore' },
-    ]);
-
-    await $.turn.complete({
-      answer: 'done',
-      durationMs: 1,
-      isAborted: false,
-      turnId: 't1',
-      agentId: 'agent-explore',
-      reason: 'answer',
-    });
-
-    expect(calls.filter((call) => call.startsWith('build ended'))).toEqual([]);
-  });
-
-  test('passes an answer that starts with a dash as one argument', async ($, on) => {
+  test('passes an answer that starts with a dash as it stands', async ($, on) => {
     const { calls } = await startSession($, on);
 
     await $.tool.call({
@@ -299,55 +79,12 @@ describe('the orchestrator mod', () => {
       answer: '- **Account** - holds a balance',
     });
 
-    expect(calls).toContain(
-      'interview answer domain terms --answer=- **Account** - holds a balance',
-    );
-  });
-
-  test('lets the build spawn once the ticket offer is answered, one spawn at a time', async ($, on) => {
-    const log: string[] = [];
-    on('agent.spawn', (_$, e) => {
-      log.push(`spawn ${e.description}`);
-      return { model: 'opus' };
+    expect(calls.at(-1)).toEqual({
+      action: 'interview.answer',
+      interview: 'domain',
+      question: 'terms',
+      answer: '- **Account** - holds a balance',
     });
-    await startSession(
-      $,
-      on,
-      { 'build runnable': { exitCode: 0, stdout: RUNNABLE } },
-      [],
-      log,
-    );
-
-    await Promise.all([
-      $.tool.call({ tool: 'mcp__wren__build_run' }),
-      $.tool.call({ tool: 'mcp__wren__build_run' }),
-    ]);
-
-    expect(
-      log.filter(
-        (entry) => entry === 'build runnable' || entry.startsWith('spawn'),
-      ),
-    ).toEqual([
-      'build runnable',
-      'spawn Build core',
-      'build runnable',
-      'spawn Build core',
-    ]);
-  });
-
-  test('refuses to run a build the orchestrator refuses', async ($, on) => {
-    await startSession($, on, {
-      'build run': {
-        exitCode: 1,
-        stderr: 'The build has not started. Run /build start first.',
-      },
-    });
-
-    const result = await $.tool.call({ tool: 'mcp__wren__build_run' });
-
-    expect(result.deny).toBe(
-      'The build has not started. Run /build start first.',
-    );
   });
 
   test('shows the progress above the prompt', async ($, on) => {

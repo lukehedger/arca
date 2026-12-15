@@ -5,20 +5,17 @@ import type {
   On,
   ToolSpec,
 } from 'claude-code';
-import { ticketOffer } from '../orchestrator/brief.ts';
-import { argumentOf, option, parseBuildStart, runArca } from './arca-cli.ts';
+import type { RpcAction } from '../orchestrator/rpc.ts';
+import { type Answer, callArca, callArcaWith } from './arca-cli.ts';
 import {
   BUILDER_NAME,
-  continueBuild,
   recordAgentEnd,
+  recordLiveBuilders,
   registerBuilder,
-  spawnRunnable,
+  runAndSpawn,
+  tickBuild,
 } from './build-runner.ts';
-import {
-  PROGRESS_PANE,
-  refreshDisplay,
-  registerProgress,
-} from './progress.tsx';
+import { PROGRESS_PANE, registerProgress } from './progress.tsx';
 
 // The arca orchestrator: slash commands for the person, tools for the model and a build that runs as wren sessions.
 
@@ -27,7 +24,10 @@ const SYNC_INTERVAL_MS = 120_000;
 const INTERVIEW_USAGE =
   'Usage: /interview <start|resume|pause|redo> <domain|architecture|ticketing|sdlc|migration>';
 
-const BUILD_USAGE = 'Usage: /build [start | retry <step> | merged <step>]';
+const BUILD_ARGUMENTS =
+  '[start | retry <step> | address <step> | redo <step> | skip <step> <reason> | merged <step> | auto <on|off>]';
+
+const BUILD_USAGE = `Usage: /build ${BUILD_ARGUMENTS}`;
 
 const COMMANDS: readonly CommandSpec[] = [
   {
@@ -38,7 +38,7 @@ const COMMANDS: readonly CommandSpec[] = [
   {
     name: 'build',
     description: 'Start or continue the arca build plan',
-    argumentHint: '[start | retry <step> | merged <step>]',
+    argumentHint: BUILD_ARGUMENTS,
   },
   {
     name: 'arca',
@@ -157,75 +157,78 @@ const words = (args: string): readonly string[] =>
     .split(/\s+/u)
     .filter((word) => word !== '');
 
+/** Hands the brief to the model once the command has answered, and answers with the message. */
+const briefLater = ($: EngineInterface, answer: Answer): string => {
+  if (answer.isOk && answer.brief !== undefined) submitLater($, answer.brief);
+  return answer.text;
+};
+
 const interviewCommand = async (
   $: EngineInterface,
   args: string,
 ): Promise<string> => {
-  const [action = '', id = ''] = words(args);
-  if (!['start', 'resume', 'pause', 'redo'].includes(action))
+  const [change = '', interview = ''] = words(args);
+  if (!['start', 'resume', 'pause', 'redo'].includes(change))
     return INTERVIEW_USAGE;
-  const ran = await runArca($, ['interview', action, id]);
-  await refreshDisplay($);
-  if (!ran.isOk || action === 'pause') return ran.text;
-  submitLater($, ran.text);
-  return `The ${id} interview is in progress. Claude asks its questions next.`;
+  return briefLater(
+    $,
+    await callArcaWith($, 'interview.change', { change, interview }),
+  );
+};
+
+type BuildRequest = {
+  readonly action: RpcAction;
+  readonly body: Readonly<Record<string, unknown>>;
+};
+
+/** The request for each `/build` argument list, or undefined for one it does not take. The CLI checks the step. */
+const buildRequest = (args: string): BuildRequest | undefined => {
+  const [action = '', step = '', ...rest] = words(args);
+  switch (action) {
+    case '':
+      return { action: 'build.continue', body: {} };
+    case 'start':
+      return { action: 'build.start', body: {} };
+    case 'auto':
+      return step === 'on' || step === 'off'
+        ? { action: 'build.auto', body: { isOn: step === 'on' } }
+        : undefined;
+    case 'skip':
+      return { action: 'build.skip', body: { step, reason: rest.join(' ') } };
+    case 'retry':
+    case 'address':
+    case 'redo':
+    case 'merged':
+      return { action: `build.${action}`, body: { step } };
+    default:
+      return undefined;
+  }
 };
 
 const buildCommand = async (
   $: EngineInterface,
   args: string,
 ): Promise<string> => {
-  const [action = '', step = ''] = words(args);
-  if (action === '') return continueBuild($, builderType($));
-  if (action === 'retry' || action === 'merged') {
-    const ran = await runArca($, ['build', action, step]);
-    return ran.isOk
-      ? `${ran.text}\n${await spawnRunnable($, builderType($))}`
-      : ran.text;
-  }
-  if (action !== 'start') return BUILD_USAGE;
-  const ran = await runArca($, ['build', 'start']);
-  await refreshDisplay($);
-  const started = ran.isOk ? parseBuildStart(ran.text) : undefined;
-  if (started === undefined) return ran.text;
-  if (!started.offerTickets)
-    return `${started.message}\n${await spawnRunnable($, builderType($))}`;
-  submitLater($, ticketOffer(started.message));
-  return `${started.message} Claude offers to track the steps as tickets before they start.`;
+  const request = buildRequest(args);
+  if (request === undefined) return BUILD_USAGE;
+  const { answer, text } = await runAndSpawn($, builderType($), () =>
+    callArcaWith($, request.action, request.body),
+  );
+  briefLater($, answer);
+  return text;
 };
+
+/** The fields of a tool's input that its request reads. */
+const pick = (
+  input: Readonly<Record<string, unknown>>,
+  keys: readonly string[],
+): Readonly<Record<string, unknown>> =>
+  Object.fromEntries(keys.map((key) => [key, input[key]]));
 
 type ToolAnswer = { readonly result: string } | { readonly deny: string };
 
-const answered = async (
-  $: EngineInterface,
-  args: readonly string[],
-): Promise<ToolAnswer> => {
-  const ran = await runArca($, args);
-  await refreshDisplay($);
-  return ran.isOk ? { result: ran.text } : { deny: ran.text };
-};
-
-const reportArgs = (
-  input: Readonly<Record<string, unknown>>,
-): readonly string[] => {
-  const step = argumentOf(input, 'step');
-  return argumentOf(input, 'outcome') === 'shipped'
-    ? [
-        'build',
-        'report',
-        step,
-        option('outcome', 'shipped'),
-        option('pull-request', argumentOf(input, 'pullRequest')),
-        option('summary', argumentOf(input, 'summary')),
-      ]
-    : [
-        'build',
-        'report',
-        step,
-        option('outcome', 'blocked'),
-        option('reason', argumentOf(input, 'reason')),
-      ];
-};
+const toolAnswer = (answer: Answer): ToolAnswer =>
+  answer.isOk ? { result: answer.text } : { deny: answer.text };
 
 const startSession = async ($: EngineInterface): Promise<void> => {
   await Promise.allSettled([
@@ -234,11 +237,14 @@ const startSession = async ($: EngineInterface): Promise<void> => {
     registerBuilder($),
   ]);
   // Background sessions end with the process, so a step that was running when it stopped has lost its session.
-  const live = (await $.agent.list()).map((agent) => agent.id);
-  await runArca($, ['build', 'reconcile', option('live', live.join(','))]);
-  await refreshDisplay($);
+  const agents = await $.agent.list();
+  recordLiveBuilders(agents, builderType($));
+  await callArca($, {
+    action: 'build.reconcile',
+    liveAgentIds: agents.map((agent) => agent.id),
+  });
   $.clock.every(SYNC_INTERVAL_MS, () => {
-    continueBuild($, builderType($)).catch((error: unknown) =>
+    tickBuild($, builderType($)).catch((error: unknown) =>
       $.ui.log(
         `arca could not continue the build: ${error instanceof Error ? error.message : 'unknown error'}`,
       ),
@@ -287,14 +293,12 @@ export const registerOrchestrator = (on: On): void => {
     text: await interviewCommand($, e.args),
   })).catch(commandFailure);
 
-  on('command.run', { command: 'build' }, async ($, e) => {
-    const answer = await buildCommand($, e.args);
-    await refreshDisplay($);
-    return { text: answer };
-  }).catch(commandFailure);
+  on('command.run', { command: 'build' }, async ($, e) => ({
+    text: await buildCommand($, e.args),
+  })).catch(commandFailure);
 
   on('command.run', { command: 'arca' }, async ($) => {
-    await refreshDisplay($);
+    await callArca($, { action: 'display' });
     const opened = await $.ui.open({ id: PROGRESS_PANE, title: 'arca' });
     return {
       text: opened.isPlaced
@@ -303,52 +307,56 @@ export const registerOrchestrator = (on: On): void => {
     };
   }).catch(commandFailure);
 
-  on('tool.call', { tool: 'mcp__wren__interview_answer' }, ($, e) => {
-    const input: Readonly<Record<string, unknown>> = { ...e };
-    return answered($, [
-      'interview',
-      'answer',
-      argumentOf(input, 'interview'),
-      argumentOf(input, 'question'),
-      option('answer', argumentOf(input, 'answer')),
-    ]);
-  }).catch(toolFailure);
-
-  on('tool.call', { tool: 'mcp__wren__interview_complete' }, async ($, e) => {
-    const input: Readonly<Record<string, unknown>> = { ...e };
-    return answered($, [
-      'interview',
-      'complete',
-      argumentOf(input, 'interview'),
-      option('cwd', await callDirectory($, e.agentId)),
-    ]);
-  }).catch(toolFailure);
-
-  on('tool.call', { tool: 'mcp__wren__interview_pause' }, ($, e) => {
-    const input: Readonly<Record<string, unknown>> = { ...e };
-    return answered($, ['interview', 'pause', argumentOf(input, 'interview')]);
-  }).catch(toolFailure);
-
-  on('tool.call', { tool: 'mcp__wren__build_report' }, ($, e) =>
-    answered($, reportArgs({ ...e })),
+  on('tool.call', { tool: 'mcp__wren__interview_answer' }, async ($, e) =>
+    toolAnswer(
+      await callArcaWith(
+        $,
+        'interview.answer',
+        pick({ ...e }, ['interview', 'question', 'answer']),
+      ),
+    ),
   ).catch(toolFailure);
 
-  on('tool.call', { tool: 'mcp__wren__build_ticket' }, ($, e) => {
+  on('tool.call', { tool: 'mcp__wren__interview_complete' }, async ($, e) =>
+    toolAnswer(
+      await callArcaWith($, 'interview.complete', {
+        ...pick({ ...e }, ['interview']),
+        cwd: await callDirectory($, e.agentId),
+      }),
+    ),
+  ).catch(toolFailure);
+
+  on('tool.call', { tool: 'mcp__wren__interview_pause' }, async ($, e) =>
+    toolAnswer(
+      await callArcaWith($, 'interview.change', {
+        ...pick({ ...e }, ['interview']),
+        change: 'pause',
+      }),
+    ),
+  ).catch(toolFailure);
+
+  on('tool.call', { tool: 'mcp__wren__build_report' }, async ($, e) => {
     const input: Readonly<Record<string, unknown>> = { ...e };
-    return answered($, [
-      'build',
-      'ticket',
-      argumentOf(input, 'step'),
-      option('ticket', argumentOf(input, 'ticket')),
-    ]);
+    return toolAnswer(
+      await callArcaWith($, 'build.report', {
+        step: input.step,
+        report: pick(input, ['outcome', 'pullRequest', 'summary', 'reason']),
+      }),
+    );
   }).catch(toolFailure);
+
+  on('tool.call', { tool: 'mcp__wren__build_ticket' }, async ($, e) =>
+    toolAnswer(
+      await callArcaWith($, 'build.ticket', pick({ ...e }, ['step', 'ticket'])),
+    ),
+  ).catch(toolFailure);
 
   // The ticket offer holds the build's sessions back, so the model's answer to it lets them spawn.
   on('tool.call', { tool: 'mcp__wren__build_run' }, async ($) => {
-    const ran = await runArca($, ['build', 'run']);
-    return ran.isOk
-      ? { result: await spawnRunnable($, builderType($)) }
-      : { deny: ran.text };
+    const { answer, text } = await runAndSpawn($, builderType($), () =>
+      callArca($, { action: 'build.run' }),
+    );
+    return answer.isOk ? { result: text } : { deny: text };
   }).catch(toolFailure);
 
   // A build session that ends while its step still runs never reported, so its step fails.

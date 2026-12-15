@@ -1,29 +1,19 @@
 import type { EngineInterface } from 'claude-code';
+import type {
+  Claim,
+  RpcAction,
+  RpcRequest,
+  RpcResponse,
+} from '../orchestrator/rpc.ts';
+import { applyDisplay } from './progress.tsx';
 
-// The hooks module has no Node, so the orchestrator's SQLite store lives behind its CLI.
+// The hooks module has no Node, so the orchestrator's SQLite store lives behind its CLI. One request goes in on
+// stdin and one response comes back, with the display, so each call needs one process.
 
 const CLI_TIMEOUT_MS = 120_000;
 
-export type CliResult = { readonly isOk: boolean; readonly text: string };
-
-export async function runArca(
-  $: EngineInterface,
-  args: readonly string[],
-): Promise<CliResult> {
-  const ran = await $.process.run(
-    ['bun', `${$.plugin.root}/scripts/arca.ts`, ...args],
-    {
-      cwd: $.plugin.root,
-      timeoutMs: CLI_TIMEOUT_MS,
-    },
-  );
-  const text = (ran.exitCode === 0 ? ran.stdout : ran.stderr).trim();
-  return {
-    isOk: ran.exitCode === 0,
-    text:
-      text === '' ? `arca ${args[0] ?? ''} exited with ${ran.exitCode}.` : text,
-  };
-}
+export type Answer = Pick<RpcResponse, 'isOk' | 'text' | 'claims'> &
+  Partial<Pick<RpcResponse, 'brief'>>;
 
 const parseJson = (text: string): unknown => {
   try {
@@ -36,69 +26,72 @@ const parseJson = (text: string): unknown => {
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const stringOf = (
-  record: Readonly<Record<string, unknown>>,
-  key: string,
-): string | undefined => {
-  const value = record[key];
-  return typeof value === 'string' ? value : undefined;
-};
+const isClaim = (value: unknown): value is Claim =>
+  isRecord(value) &&
+  typeof value.step === 'string' &&
+  typeof value.claimId === 'string' &&
+  typeof value.description === 'string' &&
+  typeof value.prompt === 'string';
 
-export type Display = { readonly band: string; readonly pane: string };
-
-export const parseDisplay = (text: string): Display | undefined => {
+/** The mod cannot load Zod, so it checks the one shape the CLI writes by hand. */
+const parseResponse = (text: string): RpcResponse | undefined => {
   const value = parseJson(text);
-  if (!isRecord(value)) return undefined;
-  const band = stringOf(value, 'band');
-  const pane = stringOf(value, 'pane');
-  return band === undefined || pane === undefined ? undefined : { band, pane };
+  if (!isRecord(value) || !isRecord(value.display)) return undefined;
+  const { band, pane } = value.display;
+  if (typeof band !== 'string' || typeof pane !== 'string') return undefined;
+  if (typeof value.isOk !== 'boolean' || typeof value.text !== 'string')
+    return undefined;
+  if (typeof value.isWatching !== 'boolean' || !Array.isArray(value.claims))
+    return undefined;
+  if (value.brief !== undefined && typeof value.brief !== 'string')
+    return undefined;
+  return {
+    isOk: value.isOk,
+    text: value.text,
+    display: { band, pane },
+    isWatching: value.isWatching,
+    claims: value.claims.filter(isClaim),
+    ...(value.brief === undefined ? {} : { brief: value.brief }),
+  };
 };
 
-export type RunnableStep = {
-  readonly step: string;
-  readonly description: string;
-  readonly prompt: string;
-};
-
-export const parseRunnable = (text: string): readonly RunnableStep[] => {
-  const value = parseJson(text);
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((entry: unknown) => {
-    if (!isRecord(entry)) return [];
-    const step = stringOf(entry, 'step');
-    const description = stringOf(entry, 'description');
-    const prompt = stringOf(entry, 'prompt');
-    return step === undefined ||
-      description === undefined ||
-      prompt === undefined
-      ? []
-      : [{ step, description, prompt }];
+async function send(
+  $: EngineInterface,
+  action: RpcAction,
+  body: Readonly<Record<string, unknown>>,
+): Promise<Answer> {
+  const ran = await $.process.run(['bun', `${$.plugin.root}/scripts/arca.ts`], {
+    cwd: $.plugin.root,
+    stdin: JSON.stringify({ ...body, action }),
+    timeoutMs: CLI_TIMEOUT_MS,
   });
-};
+  const response = parseResponse(ran.stdout);
+  if (response === undefined) {
+    const detail = ran.stderr.trim();
+    return {
+      isOk: false,
+      text:
+        detail === '' ? `arca ${action} exited with ${ran.exitCode}.` : detail,
+      claims: [],
+    };
+  }
+  await applyDisplay($, response.display, response.isWatching);
+  return response;
+}
 
-export type BuildStart = {
-  readonly message: string;
-  readonly offerTickets: boolean;
-};
+/** Asks the orchestrator CLI, then draws the display it answered with. */
+export function callArca(
+  $: EngineInterface,
+  request: RpcRequest,
+): Promise<Answer> {
+  return send($, request.action, request);
+}
 
-export const parseBuildStart = (text: string): BuildStart | undefined => {
-  const value = parseJson(text);
-  if (!isRecord(value)) return undefined;
-  const message = stringOf(value, 'message');
-  return message === undefined
-    ? undefined
-    : { message, offerTickets: value.offerTickets === true };
-};
-
-/** One argument, so the CLI parses a value that starts with a dash, such as a Markdown list. */
-export const option = (name: string, value: string): string =>
-  `--${name}=${value}`;
-
-/** A tool's argument the model must give as a string. */
-export const argumentOf = (
-  input: Readonly<Record<string, unknown>>,
-  key: string,
-): string => {
-  const value = input[key];
-  return typeof value === 'string' ? value : '';
-};
+/** Hands text a person or the model gave to the CLI as it stands. The CLI parses it, so the mod checks nothing. */
+export function callArcaWith(
+  $: EngineInterface,
+  action: RpcAction,
+  body: Readonly<Record<string, unknown>>,
+): Promise<Answer> {
+  return send($, action, body);
+}

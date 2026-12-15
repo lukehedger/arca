@@ -4,15 +4,15 @@ import { z } from 'zod';
 import type { StepRecord } from './build-plan.ts';
 import { type Answers, type InterviewRecord, notStarted } from './interview.ts';
 import { INTERVIEWS } from './interviews/index.ts';
+import { columnsOf, stepFromRow, stepRowSchema } from './step-rows.ts';
 import {
   INTERVIEW_STATUSES,
   type InterviewId,
   STEP_IDS,
-  STEP_STATUSES,
   type StepId,
 } from './vocabulary.ts';
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 create table if not exists interviews (
@@ -42,15 +42,19 @@ create table if not exists outputs (
 create table if not exists build (
   id integer primary key check (id = 1),
   started_at text not null,
-  armed_at text
+  armed_at text,
+  auto_since text
 );
 create table if not exists steps (
   id text primary key,
   status text not null,
   attempt integer not null,
   agent_id text,
+  claim_id text,
+  claimed_at text,
   pull_request text,
   summary text,
+  prior_state text,
   reason text,
   ticket text,
   updated_at text not null
@@ -80,17 +84,6 @@ const optional = z
   .nullable()
   .transform((value) => value ?? undefined);
 
-const stepRowSchema = z.object({
-  id: z.enum(STEP_IDS),
-  status: z.enum(STEP_STATUSES),
-  attempt: z.number().int().positive(),
-  agent_id: optional,
-  pull_request: optional,
-  summary: optional,
-  reason: optional,
-  ticket: optional,
-});
-
 const outputRowSchema = z
   .object({ path: z.string(), sha256: z.string(), base_sha256: optional })
   .transform((row) => ({
@@ -99,7 +92,11 @@ const outputRowSchema = z
     baseSha256: row.base_sha256,
   }));
 
-const buildRowSchema = z.object({ started_at: z.string(), armed_at: optional });
+const buildRowSchema = z.object({
+  started_at: z.string(),
+  armed_at: optional,
+  auto_since: optional,
+});
 
 const columnRowSchema = z.object({ name: z.string() });
 
@@ -129,72 +126,23 @@ export type Store = {
   /** A started build spawns no session until it is armed, so the ticket offer is answered first. */
   readonly isBuildArmed: () => boolean;
   readonly armBuild: () => void;
+  /** Whether the periodic tick starts each step once it can, rather than waiting for `/build`. */
+  readonly isAutoAdvance: () => boolean;
+  readonly setAutoAdvance: (isOn: boolean) => void;
+  /** Runs `work` in one immediate transaction, so no other process writes between its reads and its writes. */
+  readonly transact: <Value>(work: () => Value) => Value;
   readonly readSteps: () => readonly StepRecord[];
   readonly writeStep: (step: StepRecord) => void;
   readonly log: (entry: TranscriptEntry) => void;
   readonly close: () => void;
 };
 
-const stepFromRow = (row: z.infer<typeof stepRowSchema>): StepRecord => {
-  const common = {
-    id: row.id,
-    attempt: row.attempt,
-    ...(row.ticket === undefined ? {} : { ticket: row.ticket }),
-  };
-  const missing = (field: string): never => {
-    throw new Error(
-      `The ${row.id} step is ${row.status} but its row has no ${field}.`,
-    );
-  };
-  switch (row.status) {
-    case 'pending':
-      return { ...common, status: 'pending' };
-    case 'running':
-      return {
-        ...common,
-        status: 'running',
-        agentId: row.agent_id ?? missing('agent_id'),
-      };
-    case 'review':
-    case 'complete':
-      return {
-        ...common,
-        status: row.status,
-        pullRequest: row.pull_request ?? missing('pull_request'),
-        summary: row.summary ?? '',
-      };
-    case 'failed':
-      return {
-        ...common,
-        status: 'failed',
-        reason: row.reason ?? missing('reason'),
-      };
-    default: {
-      const unhandled: never = row.status;
-      throw new Error(`Unhandled step status ${String(unhandled)}`);
-    }
-  }
-};
-
-const columnsOf = (step: StepRecord) => ({
-  agentId: step.status === 'running' ? step.agentId : null,
-  pullRequest:
-    step.status === 'review' || step.status === 'complete'
-      ? step.pullRequest
-      : null,
-  summary:
-    step.status === 'review' || step.status === 'complete'
-      ? step.summary
-      : null,
-  reason: step.status === 'failed' ? step.reason : null,
-});
-
 export const openStore = (path: string, now: () => string): Store => {
   const database = new Database(path, { create: true, strict: true });
   database.run('pragma journal_mode = wal');
   database.run('pragma busy_timeout = 5000');
   database.run(SCHEMA);
-  // A schema 1 database predates these columns, and `create table if not exists` leaves its tables as they were.
+  // An older database predates these columns, and `create table if not exists` leaves its tables as they were.
   const addColumn = (table: string, column: string): void => {
     const columns = database
       .query(`pragma table_info(${table})`)
@@ -205,6 +153,9 @@ export const openStore = (path: string, now: () => string): Store => {
   };
   addColumn('outputs', 'base_sha256');
   addColumn('build', 'armed_at');
+  addColumn('build', 'auto_since');
+  for (const column of ['claim_id', 'claimed_at', 'prior_state'])
+    addColumn('steps', column);
   const version = z
     .object({ user_version: z.number() })
     .parse(database.query('pragma user_version').get());
@@ -323,10 +274,11 @@ export const openStore = (path: string, now: () => string): Store => {
   const writeStep = (step: StepRecord): void => {
     database
       .query(
-        `insert into steps (id, status, attempt, agent_id, pull_request, summary, reason, ticket, updated_at)
-         values ($id, $status, $attempt, $agentId, $pullRequest, $summary, $reason, $ticket, $at)
-         on conflict (id) do update set status = $status, attempt = $attempt, agent_id = $agentId,
-           pull_request = $pullRequest, summary = $summary, reason = $reason, ticket = $ticket, updated_at = $at`,
+        `insert into steps (id, status, attempt, agent_id, claim_id, claimed_at, pull_request, summary, prior_state, reason, ticket, updated_at)
+         values ($id, $status, $attempt, $agentId, $claimId, $claimedAt, $pullRequest, $summary, $priorState, $reason, $ticket, $at)
+         on conflict (id) do update set status = $status, attempt = $attempt, agent_id = $agentId, claim_id = $claimId,
+           claimed_at = $claimedAt, pull_request = $pullRequest, summary = $summary, prior_state = $priorState,
+           reason = $reason, ticket = $ticket, updated_at = $at`,
       )
       .run({
         id: step.id,
@@ -353,7 +305,7 @@ export const openStore = (path: string, now: () => string): Store => {
 
   const readBuild = (): z.infer<typeof buildRowSchema> | undefined => {
     const row = database
-      .query('select started_at, armed_at from build where id = 1')
+      .query('select started_at, armed_at, auto_since from build where id = 1')
       .get();
     return row === null ? undefined : buildRowSchema.parse(row);
   };
@@ -380,6 +332,15 @@ export const openStore = (path: string, now: () => string): Store => {
         )
         .run({ at: now() });
     },
+    isAutoAdvance: () => readBuild()?.auto_since !== undefined,
+    setAutoAdvance: (isOn) => {
+      database
+        .query(
+          'update build set auto_since = case when $isOn then coalesce(auto_since, $at) end where id = 1',
+        )
+        .run({ isOn: isOn ? 1 : 0, at: now() });
+    },
+    transact: (work) => database.transaction(work).immediate(),
     readSteps: () => {
       const rows = database
         .query('select * from steps')

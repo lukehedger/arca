@@ -1,74 +1,59 @@
-// The orchestrator CLI. The Claude Code mod runs it for every command and tool, and prints what it prints.
-// Usage: bun tools/wren/scripts/arca.ts <display | interview <action> ... | build <action> ...>
+// The orchestrator CLI. The Claude Code mod runs it for every command, tool and tick: it writes one JSON request
+// (orchestrator/rpc.ts) to stdin and reads one JSON response from stdout, which carries the display too.
+// Usage: echo '{"action":"display"}' | bun tools/wren/scripts/arca.ts
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { parseArgs } from 'node:util';
+import { z } from 'zod';
 import { hasBlocks } from '../orchestrator/blocks.ts';
 import {
   type BuildDeps,
-  confirmMerge,
-  listRunnable,
-  markStarted,
-  type PullRequestState,
-  recordReport,
-  recordSessionEnd,
+  continueBuild,
+  type PullRequestView,
   recordTicket,
-  reconcile,
-  retry,
   runBuild,
   showDisplay,
   startBuild,
-  syncReviews,
+  tickBuild,
+  watchesBuild,
 } from '../orchestrator/build-commands.ts';
+import {
+  address,
+  confirmMerge,
+  redo,
+  retry,
+  setAutoAdvance,
+  skip,
+} from '../orchestrator/build-recovery.ts';
+import {
+  markStarted,
+  recordReport,
+  recordSessionEnd,
+  reconcile,
+  releaseClaims,
+} from '../orchestrator/build-sessions.ts';
 import {
   type CheckScript,
   changeInterview,
   finishInterview,
   type InterviewDeps,
   recordAnswer,
-  type Result,
-  refusal,
   type ScriptRun,
 } from '../orchestrator/interview-commands.ts';
 import { locate } from '../orchestrator/locate.ts';
 import { PROJECT_KIND } from '../orchestrator/project.ts';
+import { refusal, type Result } from '../orchestrator/result.ts';
+import {
+  type ParsedRequest,
+  PULL_REQUEST_URL,
+  RPC_REQUEST_SCHEMA,
+  type RpcResponse,
+} from '../orchestrator/rpc.ts';
 import { applyStateMode } from '../orchestrator/state-mode.ts';
-import { openStore } from '../orchestrator/store.ts';
-import { parseInterviewId, parseStepId } from '../orchestrator/vocabulary.ts';
-
-class UsageError extends Error {}
-
-const fail = (message: string): never => {
-  throw new UsageError(message);
-};
+import { openStore, type Store } from '../orchestrator/store.ts';
 
 const PROJECT_ROOT = resolve(import.meta.dirname, '../../..');
-
-const OPTIONS = {
-  agent: { type: 'string' },
-  answer: { type: 'string' },
-  cwd: { type: 'string' },
-  live: { type: 'string', default: '' },
-  outcome: { type: 'string' },
-  'pull-request': { type: 'string' },
-  reason: { type: 'string' },
-  summary: { type: 'string', default: '' },
-  ticket: { type: 'string' },
-} as const;
-
-/** A value that starts with a dash, such as a Markdown list, parses only as `--option=value`. */
-const parseCommandLine = () => {
-  try {
-    return parseArgs({ allowPositionals: true, options: OPTIONS });
-  } catch (error: unknown) {
-    throw new UsageError(
-      error instanceof Error ? error.message : 'The arguments do not parse.',
-    );
-  }
-};
-
-type CommandLine = ReturnType<typeof parseCommandLine>;
 
 const run = (
   command: readonly string[],
@@ -139,163 +124,154 @@ const stateBlocksOnMain = async (): Promise<readonly string[]> => {
   return blocks.flat();
 };
 
-const PULL_REQUEST_STATES: Readonly<Record<string, PullRequestState>> = {
+const PULL_REQUEST_STATES = {
   OPEN: 'open',
   MERGED: 'merged',
   CLOSED: 'closed',
+} as const;
+
+const pullRequestViewSchema = z.object({
+  state: z.enum(['OPEN', 'MERGED', 'CLOSED']),
+  headRefName: z.string(),
+});
+
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 };
 
-const pullRequestState = async (
+/** Only a pull request URL reaches gh, after `--`, so no value reads as an option. */
+const viewPullRequest = async (
   url: string,
-): Promise<PullRequestState | undefined> => {
+): Promise<PullRequestView | undefined> => {
+  if (!PULL_REQUEST_URL.test(url)) return undefined;
   const viewed = run(
-    ['gh', 'pr', 'view', url, '--json', 'state', '--jq', '.state'],
+    ['gh', 'pr', 'view', '--json', 'state,headRefName', '--', url],
     PROJECT_ROOT,
   );
-  return viewed.exitCode === 0 ? PULL_REQUEST_STATES[viewed.stdout] : undefined;
+  if (viewed.exitCode !== 0) return undefined;
+  const parsed = pullRequestViewSchema.safeParse(parseJson(viewed.stdout));
+  return parsed.success
+    ? {
+        state: PULL_REQUEST_STATES[parsed.data.state],
+        branch: parsed.data.headRefName,
+      }
+    : undefined;
 };
 
-const required = (value: string | undefined, name: string): string =>
-  value === undefined || value === '' ? fail(`${name} is required.`) : value;
+type Deps = InterviewDeps & BuildDeps;
 
-const interviewIdAt = (
-  { positionals }: CommandLine,
-  index: number,
-): NonNullable<ReturnType<typeof parseInterviewId>> =>
-  parseInterviewId(positionals[index] ?? '') ??
-  fail(
-    'Name an interview: domain, architecture, ticketing, sdlc or migration.',
-  );
-
-const stepIdAt = (
-  { positionals }: CommandLine,
-  index: number,
-): NonNullable<ReturnType<typeof parseStepId>> =>
-  parseStepId(positionals[index] ?? '') ??
-  fail('Name a step: core, shell, infra, pipelines or prepare-migration.');
-
-const interview = (
-  deps: InterviewDeps,
-  line: CommandLine,
+const perform = (
+  deps: Deps,
+  request: ParsedRequest,
 ): Result | Promise<Result> => {
-  const { positionals, values } = line;
-  const action = positionals[1];
-  switch (action) {
-    case 'start':
-    case 'resume':
-    case 'pause':
-    case 'redo':
-      return changeInterview(deps, action, interviewIdAt(line, 2));
-    case 'answer':
+  switch (request.action) {
+    case 'display':
+      return { exitCode: 0, text: '' };
+    case 'interview.change':
+      return changeInterview(deps, request.change, request.interview);
+    case 'interview.answer':
       return recordAnswer(
         deps,
-        interviewIdAt(line, 2),
-        required(positionals[3], 'The question'),
-        required(values.answer, '--answer'),
+        request.interview,
+        request.question,
+        request.answer,
       );
-    case 'complete':
-      return finishInterview(
-        deps,
-        interviewIdAt(line, 2),
-        required(values.cwd, '--cwd'),
-      );
-    default:
-      return refusal(
-        'Usage: interview <start|resume|pause|redo|answer|complete> <interview>',
-      );
-  }
-};
-
-const build = (
-  deps: BuildDeps,
-  line: CommandLine,
-): Result | Promise<Result> => {
-  const { positionals, values } = line;
-  switch (positionals[1]) {
-    case 'start':
+    case 'interview.complete':
+      return finishInterview(deps, request.interview, request.cwd);
+    case 'build.start':
       return startBuild(deps);
-    case 'run':
-      return runBuild(deps.store);
-    case 'runnable':
-      return listRunnable(deps);
-    case 'started':
+    case 'build.run':
+      return runBuild(deps);
+    case 'build.continue':
+      return continueBuild(deps);
+    case 'build.tick':
+      return tickBuild(deps);
+    case 'build.started':
       return markStarted(
         deps.store,
-        stepIdAt(line, 2),
-        required(values.agent, '--agent'),
+        request.step,
+        request.claimId,
+        request.agentId,
       );
-    case 'report':
-      return recordReport(
-        deps.store,
-        stepIdAt(line, 2),
-        values.outcome === 'shipped'
-          ? {
-              outcome: 'shipped',
-              pullRequest: required(values['pull-request'], '--pull-request'),
-              summary: values.summary,
-            }
-          : { outcome: 'blocked', reason: required(values.reason, '--reason') },
-      );
-    case 'ended':
-      return recordSessionEnd(deps.store, required(values.agent, '--agent'));
-    case 'reconcile':
-      return reconcile(
-        deps.store,
-        values.live.split(',').filter((id) => id !== ''),
-      );
-    case 'sync':
-      return syncReviews(deps);
-    case 'merged':
-      return confirmMerge(deps.store, stepIdAt(line, 2));
-    case 'retry':
-      return retry(deps.store, stepIdAt(line, 2));
-    case 'ticket':
-      return recordTicket(
-        deps.store,
-        stepIdAt(line, 2),
-        required(values.ticket, '--ticket'),
-      );
-    default:
-      return refusal(
-        'Usage: build <start|run|runnable|started|report|ended|reconcile|sync|merged|retry|ticket>',
-      );
+    case 'build.release':
+      return releaseClaims(deps.store, request.claims, request.reason);
+    case 'build.report':
+      return recordReport(deps.store, request.step, request.report);
+    case 'build.ended':
+      return recordSessionEnd(deps.store, request.agentId);
+    case 'build.reconcile':
+      return reconcile(deps, request.liveAgentIds);
+    case 'build.merged':
+      return confirmMerge(deps, request.step);
+    case 'build.retry':
+      return retry(deps, request.step);
+    case 'build.redo':
+      return redo(deps, request.step);
+    case 'build.skip':
+      return skip(deps, request.step, request.reason);
+    case 'build.address':
+      return address(deps, request.step);
+    case 'build.auto':
+      return setAutoAdvance(deps, request.isOn);
+    case 'build.ticket':
+      return recordTicket(deps.store, request.step, request.ticket);
+    default: {
+      const unhandled: never = request;
+      throw new Error(`Unhandled request ${JSON.stringify(unhandled)}`);
+    }
   }
 };
 
-const main = async (): Promise<Result> => {
-  const line = parseCommandLine();
-  const location = locate(PROJECT_ROOT);
+const location = locate(PROJECT_ROOT);
+
+const depsFor = (store: Store): Deps => ({
+  store,
+  kind: PROJECT_KIND,
+  projectRootOf: location.projectRootOf,
+  isLinkedWorktree: location.isLinkedWorktree,
+  readFile: (path: string) => readFile(path, 'utf8').catch(() => undefined),
+  readBase: readMainAt,
+  applyStateMode,
+  runScript,
+  fetchMain,
+  readMain: (path: string) => readMainAt(PROJECT_ROOT, path),
+  stateBlocksOnMain,
+  viewPullRequest,
+  newClaimId: randomUUID,
+  now: () => new Date().toISOString(),
+});
+
+/** A malformed request still answers with the display, so the band stays current. */
+const respond = async (input: string): Promise<RpcResponse> => {
   mkdirSync(dirname(location.database), { recursive: true });
   const store = openStore(location.database, () => new Date().toISOString());
   try {
-    const deps = {
-      store,
-      kind: PROJECT_KIND,
-      projectRootOf: location.projectRootOf,
-      isLinkedWorktree: location.isLinkedWorktree,
-      readFile: (path: string) => readFile(path, 'utf8').catch(() => undefined),
-      readBase: readMainAt,
-      applyStateMode,
-      runScript,
-      fetchMain,
-      readMain: (path: string) => readMainAt(PROJECT_ROOT, path),
-      stateBlocksOnMain,
-      pullRequestState,
+    const deps = depsFor(store);
+    const parsed = RPC_REQUEST_SCHEMA.safeParse(parseJson(input));
+    const result = parsed.success
+      ? await perform(deps, parsed.data)
+      : refusal(
+          [...new Set(parsed.error.issues.map((issue) => issue.message))].join(
+            ' ',
+          ),
+        );
+    return {
+      isOk: result.exitCode === 0,
+      text: result.text,
+      display: showDisplay(deps),
+      isWatching: watchesBuild(deps),
+      claims: result.claims ?? [],
+      ...(result.brief === undefined ? {} : { brief: result.brief }),
     };
-    const [command] = line.positionals;
-    if (command === 'display') return showDisplay(deps);
-    if (command === 'interview') return await interview(deps, line);
-    if (command === 'build') return await build(deps, line);
-    return refusal('Usage: arca.ts <display | interview ... | build ...>');
   } finally {
     store.close();
   }
 };
 
-const result = await main().catch((error: unknown) => {
-  if (error instanceof UsageError) return refusal(error.message);
-  throw error;
-});
-if (result.exitCode === 0) console.info(result.text);
-else console.error(result.text);
-process.exitCode = result.exitCode;
+const response = await respond(await Bun.stdin.text());
+process.stdout.write(`${JSON.stringify(response)}\n`);
+process.exitCode = response.isOk ? 0 : 1;
