@@ -10,6 +10,8 @@ arca packages an agent-optimised architecture as an opinionated scaffold for dep
 
 You can point Claude Code at arca to build your own coding assistants on an architecture they'll love.
 
+![Interviews record project decisions. wren uses them to build an AWS application with a pure functional core and a shell that handles I/O.](assets/arca-flow.svg)
+
 ## run
 
 Open Claude Code in your project directory and paste:
