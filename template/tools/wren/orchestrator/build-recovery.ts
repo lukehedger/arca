@@ -6,17 +6,16 @@ import {
 } from './build-commands.ts';
 // The build commands a person runs when a step needs more than the plan's happy path: a merge the plugin cannot see,
 // a retry, a redo, a step built by hand, review feedback and the choice to start steps without `/build`.
+import { downstreamOf, STEPS, stepState } from './build-plan.ts';
+import { revisionPrompt } from './builder.ts';
+import { ok, type Result, refusal } from './result.ts';
 import {
   addressStep,
-  downstreamOf,
   mergeStep,
   redoStep,
   retryStep,
   skipStep,
-  STEPS,
-} from './build-plan.ts';
-import { revisionPrompt } from './builder.ts';
-import { ok, type Result, refusal } from './result.ts';
+} from './step-transitions.ts';
 import type { StepId } from './vocabulary.ts';
 
 /** Applies a step change, then claims the steps it let start. */
@@ -91,9 +90,11 @@ export const skip = (deps: BuildDeps, id: StepId, reason: string) =>
 /** Claims a step in review for a session that addresses the feedback on its open pull request. */
 export const address = async (deps: BuildDeps, id: StepId): Promise<Result> => {
   const step = deps.store.readSteps().find((candidate) => candidate.id === id);
-  if (step?.status !== 'review') {
+  if (step === undefined)
+    return refusal(`The build plan has no ${id} step. Run /build start first.`);
+  if (step.status !== 'review') {
     return refusal(
-      `The ${id} step is ${step?.status ?? 'not in the plan'}. Only a step in review has a pull request to address.`,
+      `${stepState(step)}. Only a step in review has a pull request to address.`,
     );
   }
   const view = await deps.viewPullRequest(step.pullRequest);
@@ -102,6 +103,11 @@ export const address = async (deps: BuildDeps, id: StepId): Promise<Result> => {
   if (view.state !== 'open') {
     return refusal(
       `${step.pullRequest} is ${view.state}. Run /build to sync it.`,
+    );
+  }
+  if (view.remote === undefined) {
+    return refusal(
+      `${step.pullRequest} comes from a fork that no longer exists, so no session can push to its branch.`,
     );
   }
   const claimId = deps.newClaimId();
@@ -120,7 +126,10 @@ export const address = async (deps: BuildDeps, id: StepId): Promise<Result> => {
         step: id,
         claimId,
         description: `Address review on ${STEPS[id].title.toLowerCase()}`,
-        prompt: revisionPrompt(step, step.pullRequest, view.branch),
+        prompt: revisionPrompt(step, step.pullRequest, {
+          branch: view.branch,
+          remote: view.remote,
+        }),
       },
     ],
   });

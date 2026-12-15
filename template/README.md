@@ -37,7 +37,7 @@ Every two minutes the plugin checks each pull request in review. When one merges
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `/build`                      | Checks the pull requests in review and starts the ready steps.                                                             |
 | `/build retry <step>`         | Runs a failed step again.                                                                                                  |
-| `/build address <step>`       | Starts a session on the open pull request of a step in review. It answers the review comments and pushes to the same branch. |
+| `/build address <step>`       | Starts a session on the open pull request of a step in review. It answers the review comments and pushes to the same branch, in the fork for a pull request from a fork. If the session stops without a push, the pane shows why. |
 | `/build redo <step>`          | Runs a complete or skipped step again from `origin/main`, to refine what merged. It names the later steps that built on it.   |
 | `/build skip <step> <reason>` | Marks a step that a person built, so the steps that depend on it can start.                                                 |
 | `/build merged <step>`        | Completes a step whose merge the plugin cannot see.                                                                        |

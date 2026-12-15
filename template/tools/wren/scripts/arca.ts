@@ -133,7 +133,22 @@ const PULL_REQUEST_STATES = {
 const pullRequestViewSchema = z.object({
   state: z.enum(['OPEN', 'MERGED', 'CLOSED']),
   headRefName: z.string(),
+  isCrossRepository: z.boolean(),
+  // A fork that was deleted leaves no head repository.
+  headRepository: z
+    .object({ nameWithOwner: z.string().regex(/^[\w.-]+\/[\w.-]+$/u) })
+    .nullable(),
 });
+
+/** Where git fetches the head branch and pushes to: origin, or the fork on the pull request's host. */
+const remoteOf = (
+  url: string,
+  view: z.infer<typeof pullRequestViewSchema>,
+): string | undefined => {
+  if (!view.isCrossRepository) return 'origin';
+  if (view.headRepository === null) return undefined;
+  return `https://${new URL(url).host}/${view.headRepository.nameWithOwner}.git`;
+};
 
 const parseJson = (text: string): unknown => {
   try {
@@ -149,17 +164,26 @@ const viewPullRequest = async (
 ): Promise<PullRequestView | undefined> => {
   if (!PULL_REQUEST_URL.test(url)) return undefined;
   const viewed = run(
-    ['gh', 'pr', 'view', '--json', 'state,headRefName', '--', url],
+    [
+      'gh',
+      'pr',
+      'view',
+      '--json',
+      'state,headRefName,isCrossRepository,headRepository',
+      '--',
+      url,
+    ],
     PROJECT_ROOT,
   );
   if (viewed.exitCode !== 0) return undefined;
   const parsed = pullRequestViewSchema.safeParse(parseJson(viewed.stdout));
-  return parsed.success
-    ? {
-        state: PULL_REQUEST_STATES[parsed.data.state],
-        branch: parsed.data.headRefName,
-      }
-    : undefined;
+  if (!parsed.success) return undefined;
+  const remote = remoteOf(url, parsed.data);
+  return {
+    state: PULL_REQUEST_STATES[parsed.data.state],
+    branch: parsed.data.headRefName,
+    ...(remote === undefined ? {} : { remote }),
+  };
 };
 
 type Deps = InterviewDeps & BuildDeps;
