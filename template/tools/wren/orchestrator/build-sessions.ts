@@ -4,9 +4,14 @@ import {
   saveStep,
   withStep,
 } from './build-commands.ts';
-// The commands that build sessions and the mod report through: a session bound, a claim given back, a report, an end.
-import { failStep, releaseStep, shipStep, startStep } from './build-plan.ts';
 import { ok, type Result } from './result.ts';
+// The commands that build sessions and the mod report through: a session bound, a claim given back, a report, an end.
+import {
+  failStep,
+  releaseStep,
+  shipStep,
+  startStep,
+} from './step-transitions.ts';
 import type { Store } from './store.ts';
 import type { StepId } from './vocabulary.ts';
 

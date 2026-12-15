@@ -1,18 +1,21 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildGate,
-  claimStep,
   downstreamOf,
   isWatching,
   planFor,
   runnableSteps,
-  shipStep,
-  skipStep,
   type StepRecord,
-  startStep,
   stepGate,
+  stepState,
 } from '../orchestrator/build-plan.ts';
 import type { InterviewRecord, Outcome } from '../orchestrator/interview.ts';
+import {
+  claimStep,
+  shipStep,
+  skipStep,
+  startStep,
+} from '../orchestrator/step-transitions.ts';
 import {
   INTERVIEW_IDS,
   type InterviewId,
@@ -278,5 +281,31 @@ describe('the periodic tick', () => {
     const steps = [run(pending('core')), pending('shell')];
 
     expect(isWatching(steps, all, 'greenfield', true)).toBe(false);
+  });
+});
+
+describe('the status of a step', () => {
+  test('reads as a sentence for every status', () => {
+    expect(
+      (
+        [
+          'pending',
+          'starting',
+          'running',
+          'review',
+          'complete',
+          'skipped',
+          'failed',
+        ] as const
+      ).map((status) => stepState({ id: 'core', status })),
+    ).toEqual([
+      'The core step is pending',
+      'The core step is starting',
+      'The core step is running',
+      'The core step is in review',
+      'The core step is complete',
+      'The core step was skipped',
+      'The core step failed',
+    ]);
   });
 });

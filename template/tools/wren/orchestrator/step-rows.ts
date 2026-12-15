@@ -69,10 +69,17 @@ export const stepFromRow = (row: StepRow): StepRecord => {
         ...priorOf(row),
       };
     case 'review':
+      return {
+        ...common,
+        status: 'review',
+        pullRequest: row.pull_request ?? missing('pull_request'),
+        summary: row.summary ?? '',
+        ...(row.reason === undefined ? {} : { note: row.reason }),
+      };
     case 'complete':
       return {
         ...common,
-        status: row.status,
+        status: 'complete',
         pullRequest: row.pull_request ?? missing('pull_request'),
         summary: row.summary ?? '',
       };
@@ -116,5 +123,9 @@ export const columnsOf = (step: StepRecord) => ({
       ? (step.prior?.state ?? null)
       : null,
   reason:
-    step.status === 'failed' || step.status === 'skipped' ? step.reason : null,
+    step.status === 'failed' || step.status === 'skipped'
+      ? step.reason
+      : step.status === 'review'
+        ? (step.note ?? null)
+        : null,
 });

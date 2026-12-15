@@ -81,6 +81,21 @@ export async function recordAgentEnd(
   if (agent === undefined || agent.type === builder) rememberEnd(agentId);
 }
 
+/** Stops a session that holds no step, since the orchestrator refuses its report. Answers what happened to it. */
+export async function stopSession(
+  $: { readonly tool: Pick<EngineInterface['tool'], 'call'> },
+  agentId: string,
+): Promise<string> {
+  const stopped = await $.tool
+    .call({ tool: 'TaskStop', task_id: agentId })
+    .catch((error: unknown) => ({
+      deny: error instanceof Error ? error.message : 'unknown error',
+    }));
+  return stopped.deny === undefined
+    ? 'arca stopped it'
+    : `it still runs, because arca could not stop it (${stopped.deny})`;
+}
+
 async function startClaim(
   $: EngineInterface,
   builder: string,
@@ -102,7 +117,10 @@ async function startClaim(
     claimId: claim.claimId,
     agentId: spawned.agentId,
   });
-  if (!started.isOk) return started.text;
+  if (!started.isOk) {
+    const stopped = await stopSession($, spawned.agentId);
+    return `The ${claim.step} step's session ${spawned.agentId} could not take the step, so ${stopped}: ${started.text}`;
+  }
   if (endedAgents.delete(spawned.agentId)) {
     const ended = await callArca($, {
       action: 'build.ended',

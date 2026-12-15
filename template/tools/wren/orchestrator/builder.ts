@@ -75,17 +75,29 @@ export const builderPrompt = (step: StepRecord, kind: ProjectKind): string =>
     `Report with ${TOOLS.report} and step "${step.id}" when you are done.`,
   ].join('\n\n');
 
+/** The branch a revision pushes to, and the remote that holds it: origin, or a fork's URL. */
+export type HeadBranch = { readonly branch: string; readonly remote: string };
+
+/** A fork may refuse the push, so the session knows what a refusal means. */
+const forkLine = (head: HeadBranch): readonly string[] =>
+  head.remote === 'origin'
+    ? []
+    : [
+        `The branch lives in the fork ${head.remote}. If the fork refuses the push, it may not allow edits from maintainers: report "blocked" with that reason.`,
+      ];
+
 /** The brief for a session that addresses the review feedback on a step's open pull request. */
 export const revisionPrompt = (
   step: StepRecord,
   pullRequest: string,
-  branch: string,
+  head: HeadBranch,
 ): string =>
   [
     `Step: ${step.id} (${STEPS[step.id].title}), attempt ${step.attempt}: address the review feedback on ${pullRequest}.`,
-    `Claude Code started you from origin/main. Work on the pull request's branch instead: run git fetch origin ${branch}, then git switch --detach FETCH_HEAD. Another worktree may hold the branch, so never check it out by name.`,
+    `Claude Code started you from origin/main. Work on the pull request's branch instead: run git fetch ${head.remote} ${head.branch}, then git switch --detach FETCH_HEAD. Another worktree may hold the branch, so never check it out by name.`,
     `Read every review comment and conversation comment: gh pr view ${pullRequest} --comments, and gh api for the inline comments on the pull request. Address each one, or reply with the reason you did not.`,
-    `Run bun install, then bun verify, and fix what it reports. Commit and push to the same branch with git push origin HEAD:${branch}. Never open a new pull request.`,
+    `Run bun install, then bun verify, and fix what it reports. Commit and push to the same branch with git push ${head.remote} HEAD:${head.branch}. Never open a new pull request.`,
+    ...forkLine(head),
     ...ticketLine(step),
     `Then call ${TOOLS.report} with step "${step.id}", the outcome "shipped", the pull request ${pullRequest} and a summary of two sentences or fewer. If you cannot finish, report "blocked" with the reason. The pull request stays in review either way.`,
   ].join('\n\n');

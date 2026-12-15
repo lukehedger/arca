@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'claude-code/testing';
+import { stopSession } from '../build-runner.ts';
 import {
   actions,
   CORE_CLAIM,
@@ -60,6 +61,32 @@ describe('the build in the mod', () => {
     });
     expect(result.text).toBe(
       'Started the build plan.\nThe core step did not start: Claude Code gave no agent id.',
+    );
+  });
+
+  // Only the engine's own spawn sets an agent id, so these tests stop the session the bind refused directly.
+  test('stops a session that could not take its step', async ($, on) => {
+    const stopped: unknown[] = [];
+    on('tool.call', { tool: 'TaskStop' }, (_$, e) => {
+      stopped.push(e.task_id);
+      return {
+        result: {
+          message: 'Stopped.',
+          task_id: 'agent-1',
+          task_type: 'local_agent',
+        },
+      };
+    });
+
+    expect(await stopSession($, 'agent-1')).toBe('arca stopped it');
+    expect(stopped).toEqual(['agent-1']);
+  });
+
+  test('says so when a session that could not take its step will not stop', async ($, on) => {
+    on('tool.call', { tool: 'TaskStop' }, () => ({ deny: 'No such task.' }));
+
+    expect(await stopSession($, 'agent-1')).toBe(
+      'it still runs, because arca could not stop it (No such task.)',
     );
   });
 

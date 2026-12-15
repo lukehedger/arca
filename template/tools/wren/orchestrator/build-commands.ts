@@ -2,16 +2,12 @@
 import { ticketOffer } from './brief.ts';
 import {
   buildGate,
-  claimStep,
-  failStep,
   isWatching,
-  mergeStep,
   planFor,
-  releaseStep,
   runnableSteps,
   type StepRecord,
   STEPS,
-  ticketStep,
+  stepState,
 } from './build-plan.ts';
 import { builderPrompt } from './builder.ts';
 import { type Display, displayOf } from './display.ts';
@@ -24,6 +20,13 @@ import {
 } from './main-readiness.ts';
 import { ok, type Result, refusal } from './result.ts';
 import type { Claim } from './rpc.ts';
+import {
+  claimStep,
+  failStep,
+  mergeStep,
+  releaseStep,
+  ticketStep,
+} from './step-transitions.ts';
 import type { Store } from './store.ts';
 import type { StepId } from './vocabulary.ts';
 
@@ -33,6 +36,8 @@ export type PullRequestView = {
   readonly state: PullRequestState;
   /** The head branch, which a session that addresses review feedback pushes to. */
   readonly branch: string;
+  /** What git fetches the branch from and pushes it to: origin, or a fork's URL. Absent when the fork is gone. */
+  readonly remote?: string;
 };
 
 export type BuildDeps = MainDeps & {
@@ -82,7 +87,7 @@ export const saveStep = (
   if (outcome.outcome === 'refused') return refusal(outcome.reason);
   store.writeStep(outcome.value);
   store.log({ subject: outcome.value.id, kind, detail });
-  return ok(`The ${outcome.value.id} step is ${outcome.value.status}.`);
+  return ok(`${stepState(outcome.value)}.`);
 };
 
 /** Changes one step in a transaction, so no other process changes it between the read and the write. */

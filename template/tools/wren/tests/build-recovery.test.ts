@@ -89,7 +89,7 @@ describe('recovering a step', () => {
     recordReport(fakes.store, 'core', { outcome: 'blocked', reason: 'Stuck.' });
     const skipped = await skip(fakes, 'core', 'Built by hand.');
 
-    expect(skipped.text).toBe('The core step is skipped.');
+    expect(skipped.text).toBe('The core step was skipped.');
     expect(claimed(skipped)).toEqual(['shell']);
     expect(showDisplay(fakes).pane).toContain(
       '| skipped | - | Built by hand. |',
@@ -127,6 +127,7 @@ describe('addressing review feedback', () => {
     const [claim] = addressed.claims ?? [];
 
     expect(claim?.prompt).toContain('git fetch origin step-branch');
+    expect(claim?.prompt).not.toContain('fork');
     expect(claim?.prompt).toContain(
       `address the review feedback on ${PULL_REQUEST}`,
     );
@@ -139,6 +140,59 @@ describe('addressing review feedback', () => {
       outcome: 'blocked',
       reason: 'Unclear.',
     });
+    expect(statusOf(fakes, 'core')).toBe('review');
+    expect(showDisplay(fakes).pane).toContain(
+      `${PULL_REQUEST} The last session on its review stopped: Unclear.`,
+    );
+  });
+
+  test('drops the reason a review session stopped once another session takes the review', async () => {
+    const { fakes, first } = await started();
+    ship(fakes, first);
+    fakes.pullRequests.set(PULL_REQUEST, 'open');
+    const [blocked] = (await address(fakes, 'core')).claims ?? [];
+    if (blocked === undefined) throw new Error('core was not claimed.');
+    markStarted(fakes.store, 'core', blocked.claimId, 'agent-2');
+    recordSessionEnd(fakes.store, 'agent-2');
+    expect(showDisplay(fakes).pane).toContain(
+      'stopped: The session ended without a report.',
+    );
+
+    const [again] = (await address(fakes, 'core')).claims ?? [];
+    if (again === undefined) throw new Error('core was not claimed again.');
+    markStarted(fakes.store, 'core', again.claimId, 'agent-3');
+    recordReport(fakes.store, 'core', {
+      outcome: 'shipped',
+      pullRequest: PULL_REQUEST,
+      summary: 'Addressed.',
+    });
+
+    expect(showDisplay(fakes).pane).not.toContain('stopped:');
+  });
+
+  test('fetches and pushes the branch of a pull request from a fork through the fork', async () => {
+    const fork = 'https://github.com/someone/repo.git';
+    const { fakes, first } = await started();
+    ship(fakes, first);
+    fakes.pullRequests.set(PULL_REQUEST, 'open');
+    fakes.forks.set(PULL_REQUEST, fork);
+
+    const [claim] = (await address(fakes, 'core')).claims ?? [];
+
+    expect(claim?.prompt).toContain(`git fetch ${fork} step-branch`);
+    expect(claim?.prompt).toContain(`git push ${fork} HEAD:step-branch`);
+    expect(claim?.prompt).toContain('allow edits from maintainers');
+  });
+
+  test('refuses a pull request whose fork is gone', async () => {
+    const { fakes, first } = await started();
+    ship(fakes, first);
+    fakes.pullRequests.set(PULL_REQUEST, 'open');
+    fakes.forks.set(PULL_REQUEST, undefined);
+
+    expect((await address(fakes, 'core')).text).toBe(
+      `${PULL_REQUEST} comes from a fork that no longer exists, so no session can push to its branch.`,
+    );
     expect(statusOf(fakes, 'core')).toBe('review');
   });
 

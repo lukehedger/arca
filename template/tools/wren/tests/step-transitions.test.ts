@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { type StepRecord } from '../orchestrator/build-plan.ts';
+import type { Outcome } from '../orchestrator/interview.ts';
 import {
   addressStep,
   claimStep,
@@ -9,10 +11,8 @@ import {
   retryStep,
   shipStep,
   skipStep,
-  type StepRecord,
   startStep,
-} from '../orchestrator/build-plan.ts';
-import type { Outcome } from '../orchestrator/interview.ts';
+} from '../orchestrator/step-transitions.ts';
 import type { StepId } from '../orchestrator/vocabulary.ts';
 
 const AT = '2026-01-01T00:00:00.000Z';
@@ -122,7 +122,14 @@ describe('a step', () => {
       outcome: 'refused',
       reason: `This session revises ${PULL_REQUEST}. Push to its branch and report that pull request.`,
     });
-    expect(applied(failStep(addressing, 'Blocked.'))).toEqual(review);
+    expect(applied(failStep(addressing, 'Blocked.'))).toEqual({
+      id: 'core',
+      attempt: 1,
+      status: 'review',
+      pullRequest: PULL_REQUEST,
+      summary: 'Built.',
+      note: 'Blocked.',
+    });
     expect(
       applied(
         releaseStep(applied(addressStep(review, 'claim-3', AT)), 'claim-3'),

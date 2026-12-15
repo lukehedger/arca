@@ -102,6 +102,8 @@ const interviewTable = (snapshot: Snapshot): string[] => [
 ];
 
 const stepDetail = (step: StepRecord, snapshot: Snapshot): string => {
+  if (step.status === 'review' && step.note !== undefined)
+    return `${step.pullRequest} The last session on its review stopped: ${step.note}`;
   if (step.status === 'review' || step.status === 'complete')
     return step.pullRequest;
   if (step.status === 'failed' || step.status === 'skipped') return step.reason;

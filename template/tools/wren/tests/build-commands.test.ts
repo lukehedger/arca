@@ -254,7 +254,7 @@ describe('a running build', () => {
     fakes.pullRequests.set(PULL_REQUEST, 'closed');
 
     expect((await continueBuild(fakes)).text).toBe(
-      'The core step is failed.\nNo step can start yet.',
+      'The core step failed.\nNo step can start yet.',
     );
   });
 

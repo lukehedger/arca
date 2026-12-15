@@ -16,6 +16,8 @@ export type Fakes = InterviewDeps &
     /** The checks that fail, named as in `checks`. */
     readonly failingChecks: Set<string>;
     readonly pullRequests: Map<string, PullRequestState>;
+    /** The remote of each pull request not opened from origin: a fork's URL, or undefined for a deleted fork. */
+    readonly forks: Map<string, string | undefined>;
     /** The files on origin/main, relative to the project root. */
     readonly main: Map<string, string>;
     readonly stateBlocks: string[];
@@ -33,6 +35,7 @@ export const createFakes = (kind: ProjectKind): Fakes => {
   const checks: string[] = [];
   const failingChecks = new Set<string>();
   const pullRequests = new Map<string, PullRequestState>();
+  const forks = new Map<string, string | undefined>();
   const main = new Map<string, string>();
   const stateBlocks: string[] = [];
   const origin = { isReachable: true };
@@ -46,6 +49,7 @@ export const createFakes = (kind: ProjectKind): Fakes => {
     checks,
     failingChecks,
     pullRequests,
+    forks,
     main,
     stateBlocks,
     origin,
@@ -70,7 +74,13 @@ export const createFakes = (kind: ProjectKind): Fakes => {
     stateBlocksOnMain: async () => stateBlocks,
     viewPullRequest: async (url) => {
       const state = pullRequests.get(url);
-      return state === undefined ? undefined : { state, branch: 'step-branch' };
+      if (state === undefined) return undefined;
+      const remote = forks.has(url) ? forks.get(url) : 'origin';
+      return {
+        state,
+        branch: 'step-branch',
+        ...(remote === undefined ? {} : { remote }),
+      };
     },
     newClaimId: () => {
       claims += 1;
