@@ -18,8 +18,6 @@ Open Claude Code in your project directory and paste:
 Bootstrap this project with arca: clone https://github.com/lukehedger/arca to a temporary directory and follow its CLAUDE.md.
 ```
 
-Bootstrap asks four questions: new project or migration, the directory for a migration, the project name and the owner of the rules files. It copies the template, installs it and verifies it. Every other decision belongs to an interview.
-
 ## agent
 
 wren is the coding agent for every task, named after the architect Christopher Wren. Opus 5.5 high.
