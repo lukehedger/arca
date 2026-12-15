@@ -16,10 +16,37 @@ afterEach(() => {
     rmSync(directory, { recursive: true, force: true });
 });
 
-test('claims each runnable step once across processes that claim at the same time', async () => {
+/** Runs one claiming process per slot against the database at `path`, all at once, and answers what each claimed. */
+const claimAtOnce = (path: string): Promise<readonly (readonly string[])[]> =>
+  Promise.all(
+    Array.from({ length: PROCESSES }, async () => {
+      const child = Bun.spawn(
+        [process.execPath, join(import.meta.dirname, 'claim-race.ts'), path],
+        { stdout: 'pipe', stderr: 'inherit' },
+      );
+      const [stdout, exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        child.exited,
+      ]);
+      expect(exitCode).toBe(0);
+      return z.array(z.string()).parse(JSON.parse(stdout));
+    }),
+  );
+
+const temporaryDatabase = (): string => {
   const directory = mkdtempSync(join(tmpdir(), 'arca-claim-'));
   directories.push(directory);
-  const path = join(directory, 'arca.db');
+  return join(directory, 'arca.db');
+};
+
+test('creates one new database from processes that open it at the same time', async () => {
+  const claims = await claimAtOnce(temporaryDatabase());
+
+  expect(claims.flat()).toEqual([]);
+});
+
+test('claims each runnable step once across processes that claim at the same time', async () => {
+  const path = temporaryDatabase();
   const store = openStore(path, () => new Date().toISOString());
   for (const id of INTERVIEW_IDS)
     store.writeInterview(answeredRecord(id, 'greenfield', 'complete'));
@@ -27,19 +54,7 @@ test('claims each runnable step once across processes that claim at the same tim
   store.armBuild();
   store.close();
 
-  const claims = await Promise.all(
-    Array.from({ length: PROCESSES }, async () => {
-      const child = Bun.spawn(
-        [process.execPath, join(import.meta.dirname, 'claim-race.ts'), path],
-        { stdout: 'pipe', stderr: 'inherit' },
-      );
-      const [stdout] = await Promise.all([
-        new Response(child.stdout).text(),
-        child.exited,
-      ]);
-      return z.array(z.string()).parse(JSON.parse(stdout));
-    }),
-  );
+  const claims = await claimAtOnce(path);
 
   expect(claims.flat()).toEqual(['core']);
   const reopened = openStore(path, () => new Date().toISOString());

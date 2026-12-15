@@ -1,5 +1,5 @@
 // The durable record of the interviews and the build, in one SQLite file shared by every worktree.
-import { Database } from 'bun:sqlite';
+import { constants, Database } from 'bun:sqlite';
 import { z } from 'zod';
 import type { StepRecord } from './build-plan.ts';
 import { type Answers, type InterviewRecord, notStarted } from './interview.ts';
@@ -137,34 +137,50 @@ export type Store = {
   readonly close: () => void;
 };
 
-export const openStore = (path: string, now: () => string): Store => {
-  const database = new Database(path, { create: true, strict: true });
-  database.run('pragma journal_mode = wal');
-  database.run('pragma busy_timeout = 5000');
-  database.run(SCHEMA);
-  // An older database predates these columns, and `create table if not exists` leaves its tables as they were.
-  const addColumn = (table: string, column: string): void => {
-    const columns = database
-      .query(`pragma table_info(${table})`)
-      .all()
-      .map((row) => columnRowSchema.parse(row).name);
-    if (!columns.includes(column))
-      database.run(`alter table ${table} add column ${column} text`);
-  };
-  addColumn('outputs', 'base_sha256');
-  addColumn('build', 'armed_at');
-  addColumn('build', 'auto_since');
-  for (const column of ['claim_id', 'claimed_at', 'prior_state'])
-    addColumn('steps', column);
-  const version = z
-    .object({ user_version: z.number() })
-    .parse(database.query('pragma user_version').get());
-  if (version.user_version > SCHEMA_VERSION) {
+/** Brings an older database up to this schema. It runs in one immediate transaction, so two processes never both add a column. */
+const migrate = (database: Database, path: string): void => {
+  const readVersion = (): number =>
+    z
+      .object({ user_version: z.number() })
+      .parse(database.query('pragma user_version').get()).user_version;
+  const version = readVersion();
+  if (version > SCHEMA_VERSION) {
     throw new Error(
-      `${path} was written by a newer orchestrator (schema ${version.user_version}).`,
+      `${path} was written by a newer orchestrator (schema ${version}).`,
     );
   }
-  database.run(`pragma user_version = ${SCHEMA_VERSION}`);
+  if (version === SCHEMA_VERSION) return;
+  database
+    .transaction(() => {
+      if (readVersion() === SCHEMA_VERSION) return;
+      database.run(SCHEMA);
+      // An older database predates these columns, and `create table if not exists` leaves its tables as they were.
+      const addColumn = (table: string, column: string): void => {
+        const columns = database
+          .query(`pragma table_info(${table})`)
+          .all()
+          .map((row) => columnRowSchema.parse(row).name);
+        if (!columns.includes(column))
+          database.run(`alter table ${table} add column ${column} text`);
+      };
+      addColumn('outputs', 'base_sha256');
+      addColumn('build', 'armed_at');
+      addColumn('build', 'auto_since');
+      for (const column of ['claim_id', 'claimed_at', 'prior_state'])
+        addColumn('steps', column);
+      database.run(`pragma user_version = ${SCHEMA_VERSION}`);
+    })
+    .immediate();
+};
+
+export const openStore = (path: string, now: () => string): Store => {
+  const database = new Database(path, { create: true, strict: true });
+  // Several CLI processes open the file at once, so each waits for a lock rather than failing on it.
+  database.run('pragma busy_timeout = 5000');
+  // The last connection to close would delete the WAL files while another process opens them.
+  database.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 1);
+  database.run('pragma journal_mode = wal');
+  migrate(database, path);
 
   const log = (entry: TranscriptEntry): void => {
     database
