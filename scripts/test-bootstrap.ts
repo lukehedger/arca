@@ -45,12 +45,14 @@ const run = async (
   command: readonly string[],
   cwd: string,
   env: Readonly<Record<string, string>> = {},
+  stdin?: string,
 ): Promise<Result> => {
   const child = Bun.spawn([...command], {
     cwd,
     env: { ...process.env, ...env, FORCE_COLOR: '0', NO_COLOR: '1' },
     stdout: 'pipe',
     stderr: 'pipe',
+    ...(stdin === undefined ? {} : { stdin: new Blob([stdin]) }),
   });
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(child.stdout).text(),
@@ -270,6 +272,17 @@ const breakagesFor = (state: State): readonly Breakage[] => [
         join(appRoot, 'tools/wren/orchestrator/build-plan.ts'),
         "(interview) => interviews[interview].status !== 'complete',",
         "(interview) => interviews[interview].status === 'not-started',",
+      ),
+  },
+  {
+    name: 'orchestration: a claim trusts the steps it read before another process claimed them',
+    files: ['tools/wren/orchestrator/build-commands.ts'],
+    expected: '(fail) claims each runnable step once across processes that claim at the same time',
+    apply: (appRoot) =>
+      edit(
+        join(appRoot, 'tools/wren/orchestrator/build-commands.ts'),
+        '    runnableSteps(deps.store.readSteps(), readInterviews(deps.store), deps.kind)\n      .filter((step) => ready.includes(step.id))',
+        "    ready\n      .map((id) => ({ id, attempt: 1, status: 'pending' as const }))",
       ),
   },
   {

@@ -20,6 +20,8 @@ export type Fakes = InterviewDeps &
     readonly main: Map<string, string>;
     readonly stateBlocks: string[];
     readonly origin: { isReachable: boolean };
+    /** The time the store and the claims read, which a test moves forward. */
+    readonly clock: { now: string };
   };
 
 /** The primary checkout. Every other directory is a linked worktree. */
@@ -34,8 +36,10 @@ export const createFakes = (kind: ProjectKind): Fakes => {
   const main = new Map<string, string>();
   const stateBlocks: string[] = [];
   const origin = { isReachable: true };
+  const clock = { now: '2026-01-01T00:00:00.000Z' };
+  let claims = 0;
   return {
-    store: openStore(':memory:', () => '2026-01-01T00:00:00.000Z'),
+    store: openStore(':memory:', () => clock.now),
     kind,
     files,
     appliedModes,
@@ -45,6 +49,7 @@ export const createFakes = (kind: ProjectKind): Fakes => {
     main,
     stateBlocks,
     origin,
+    clock,
     projectRootOf: (cwd) => `${cwd}/app`,
     isLinkedWorktree: (cwd) => cwd !== PRIMARY,
     readFile: async (path) => files.get(path),
@@ -63,6 +68,14 @@ export const createFakes = (kind: ProjectKind): Fakes => {
     fetchMain: async () => origin.isReachable,
     readMain: async (path) => main.get(path),
     stateBlocksOnMain: async () => stateBlocks,
-    pullRequestState: async (url) => pullRequests.get(url),
+    viewPullRequest: async (url) => {
+      const state = pullRequests.get(url);
+      return state === undefined ? undefined : { state, branch: 'step-branch' };
+    },
+    newClaimId: () => {
+      claims += 1;
+      return `claim-${claims}`;
+    },
+    now: () => clock.now,
   };
 };

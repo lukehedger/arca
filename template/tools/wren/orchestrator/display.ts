@@ -1,7 +1,9 @@
 // The progress the Claude Code mod shows: one line above the prompt and a pane of detail.
 import {
   buildGate,
+  isDone,
   requiredInterviews,
+  runnableSteps,
   type StepRecord,
   STEPS,
   stepGate,
@@ -14,6 +16,7 @@ export type Snapshot = {
   readonly kind: ProjectKind;
   readonly interviews: Readonly<Record<InterviewId, InterviewRecord>>;
   readonly isBuildStarted: boolean;
+  readonly isAutoAdvance: boolean;
   readonly steps: readonly StepRecord[];
 };
 
@@ -38,13 +41,22 @@ const interviewCell = (snapshot: Snapshot, id: InterviewId): string => {
   }
 };
 
-const stepCell = (step: StepRecord): string => {
+/** A pending step that can start now reads as ready, so a person sees when to run `/build`. */
+const stepCell = (step: StepRecord, snapshot: Snapshot): string => {
   switch (step.status) {
     case 'pending':
-    case 'running':
+      return runnableSteps(snapshot.steps, snapshot.interviews, snapshot.kind)
+        .map((runnable) => runnable.id)
+        .includes(step.id)
+        ? 'ready'
+        : 'pending';
+    case 'starting':
     case 'complete':
+    case 'skipped':
     case 'failed':
       return step.status;
+    case 'running':
+      return step.prior?.state === 'open' ? 'addressing review' : 'running';
     case 'review':
       return 'in review';
     default: {
@@ -59,11 +71,12 @@ const requiredOf = (snapshot: Snapshot): readonly InterviewId[] =>
 
 const bandOf = (snapshot: Snapshot): string => {
   if (snapshot.isBuildStarted) {
-    const done = snapshot.steps.filter(
-      (step) => step.status === 'complete',
-    ).length;
-    const cells = snapshot.steps.map((step) => `${step.id} ${stepCell(step)}`);
-    return `arca build ${done}/${snapshot.steps.length} · ${cells.join(' · ')}`;
+    const done = snapshot.steps.filter(isDone).length;
+    const cells = snapshot.steps.map(
+      (step) => `${step.id} ${stepCell(step, snapshot)}`,
+    );
+    const auto = snapshot.isAutoAdvance ? ' auto' : '';
+    return `arca build ${done}/${snapshot.steps.length}${auto} · ${cells.join(' · ')}`;
   }
   const required = requiredOf(snapshot);
   const done = required.filter(
@@ -91,7 +104,9 @@ const interviewTable = (snapshot: Snapshot): string[] => [
 const stepDetail = (step: StepRecord, snapshot: Snapshot): string => {
   if (step.status === 'review' || step.status === 'complete')
     return step.pullRequest;
-  if (step.status === 'failed') return step.reason;
+  if (step.status === 'failed' || step.status === 'skipped') return step.reason;
+  if (step.status === 'running' && step.prior?.state === 'open')
+    return step.prior.pullRequest;
   if (step.status === 'pending') {
     const gate = stepGate(step.id, snapshot.interviews, snapshot.kind);
     return gate.outcome === 'refused' ? gate.reason : '';
@@ -106,7 +121,7 @@ const stepTable = (snapshot: Snapshot): string[] => [
     const dependencies = STEPS[step.id].dependsOn(snapshot.kind);
     const dependsOn = dependencies.length === 0 ? '-' : dependencies.join(', ');
     const needed = STEPS[step.id].interviews(snapshot.kind).join(', ');
-    return `| ${STEPS[step.id].title} | ${dependsOn} | ${needed} | ${stepCell(step)} | ${step.ticket ?? '-'} | ${stepDetail(step, snapshot)} |`;
+    return `| ${STEPS[step.id].title} | ${dependsOn} | ${needed} | ${stepCell(step, snapshot)} | ${step.ticket ?? '-'} | ${stepDetail(step, snapshot)} |`;
   }),
 ];
 
@@ -121,7 +136,11 @@ const paneOf = (snapshot: Snapshot): string => {
         '',
         ...stepTable(snapshot),
         '',
-        'Run `/build` to continue the plan once a pull request merges. Run `/build retry <step>` for a failed step.',
+        snapshot.isAutoAdvance
+          ? 'Auto-advance is on: each step starts once it can. `/build auto off` waits for `/build` instead.'
+          : 'Run `/build` to start the ready steps. `/build auto on` starts each step once it can.',
+        '',
+        '`/build retry <step>` runs a failed step again. `/build address <step>` answers the review on an open pull request. `/build redo <step>` refines a done step. `/build skip <step> <reason>` marks a step a person built. `/build merged <step>` completes a step whose merge the plugin cannot see.',
       ]
     : [
         '## Build',

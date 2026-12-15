@@ -1,63 +1,79 @@
 // The build commands of the orchestrator CLI. The Claude Code mod spawns the sessions and reports back through them.
-import { createHash } from 'node:crypto';
+import { ticketOffer } from './brief.ts';
 import {
   buildGate,
+  claimStep,
   failStep,
+  isWatching,
   mergeStep,
   planFor,
-  retryStep,
+  releaseStep,
   runnableSteps,
-  shipStep,
   type StepRecord,
   STEPS,
-  startStep,
   ticketStep,
 } from './build-plan.ts';
 import { builderPrompt } from './builder.ts';
-import { displayOf } from './display.ts';
-import {
-  ok,
-  readInterviews,
-  type Result,
-  refusal,
-} from './interview-commands.ts';
+import { type Display, displayOf } from './display.ts';
+import { readInterviews } from './interview-commands.ts';
 import type { Outcome } from './interview.ts';
-import { INTERVIEWS } from './interviews/index.ts';
+import {
+  type MainDeps,
+  readySteps,
+  unmergedRefusal,
+} from './main-readiness.ts';
+import { ok, type Result, refusal } from './result.ts';
+import type { Claim } from './rpc.ts';
 import type { Store } from './store.ts';
-import type { InterviewId, ProjectKind, StepId } from './vocabulary.ts';
+import type { StepId } from './vocabulary.ts';
 
 export type PullRequestState = 'open' | 'merged' | 'closed';
 
-export type BuildDeps = {
-  readonly store: Store;
-  readonly kind: ProjectKind;
-  /** Fetches origin/main, and answers false when the fetch fails. */
-  readonly fetchMain: () => Promise<boolean>;
-  /** A path's text on origin/main, relative to the project root. */
-  readonly readMain: (path: string) => Promise<string | undefined>;
-  /** The files on origin/main that still hold a state-mode block. */
-  readonly stateBlocksOnMain: () => Promise<readonly string[]>;
-  readonly pullRequestState: (
-    url: string,
-  ) => Promise<PullRequestState | undefined>;
+export type PullRequestView = {
+  readonly state: PullRequestState;
+  /** The head branch, which a session that addresses review feedback pushes to. */
+  readonly branch: string;
 };
 
-const json = (value: unknown): Result => ok(JSON.stringify(value));
+export type BuildDeps = MainDeps & {
+  readonly viewPullRequest: (
+    url: string,
+  ) => Promise<PullRequestView | undefined>;
+  readonly newClaimId: () => string;
+  /** The time as an ISO string, which dates each claim. */
+  readonly now: () => string;
+};
 
-const snapshotOf = (deps: Pick<BuildDeps, 'store' | 'kind'>) => ({
+/** A claim older than this lost its spawn, such as when Claude Code stopped between the claim and the session. */
+export const CLAIM_LEASE_MS = 5 * 60_000;
+
+type ViewDeps = Pick<BuildDeps, 'store' | 'kind'>;
+
+const snapshotOf = (deps: ViewDeps) => ({
   kind: deps.kind,
   interviews: readInterviews(deps.store),
   isBuildStarted: deps.store.readBuildStart() !== undefined,
+  isAutoAdvance: deps.store.isAutoAdvance(),
   steps: deps.store.readSteps(),
 });
 
-export const showDisplay = (deps: Pick<BuildDeps, 'store' | 'kind'>): Result =>
-  json(displayOf(snapshotOf(deps)));
+export const showDisplay = (deps: ViewDeps): Display =>
+  displayOf(snapshotOf(deps));
 
-const findStep = (store: Store, id: StepId): StepRecord | undefined =>
-  store.readSteps().find((step) => step.id === id);
+/** Whether the periodic tick has work. A build that is not armed has none, because nothing may spawn yet. */
+export const watchesBuild = (deps: ViewDeps): boolean =>
+  deps.store.isBuildArmed() &&
+  isWatching(
+    deps.store.readSteps(),
+    readInterviews(deps.store),
+    deps.kind,
+    deps.store.isAutoAdvance(),
+  );
 
-const saveStep = (
+const lines = (...parts: readonly string[]): string =>
+  parts.filter((part) => part !== '').join('\n');
+
+export const saveStep = (
   store: Store,
   outcome: Outcome<StepRecord>,
   kind: string,
@@ -69,86 +85,120 @@ const saveStep = (
   return ok(`The ${outcome.value.id} step is ${outcome.value.status}.`);
 };
 
-const withStep = (
+/** Changes one step in a transaction, so no other process changes it between the read and the write. */
+export const withStep = (
   store: Store,
   id: StepId,
   change: (step: StepRecord) => Result,
-): Result => {
-  const step = findStep(store, id);
-  return step === undefined
-    ? refusal(`The build plan has no ${id} step. Run /build start first.`)
-    : change(step);
-};
+): Result =>
+  store.transact(() => {
+    const step = store.readSteps().find((candidate) => candidate.id === id);
+    return step === undefined
+      ? refusal(`The build plan has no ${id} step. Run /build start first.`)
+      : change(step);
+  });
 
-const sha256 = (text: string): string =>
-  createHash('sha256').update(text).digest('hex');
-
-/** What keeps one interview's outputs on origin/main from being the ones it wrote. */
-const outputProblems = async (
-  deps: BuildDeps,
-  id: InterviewId,
-): Promise<readonly string[]> => {
-  const recorded = deps.store.readOutputs(id);
-  const problems = await Promise.all(
-    INTERVIEWS[id].outputs.map(async (output) => {
-      const text = await deps.readMain(output.path);
-      if (text === undefined) return [`${output.path} is missing.`];
-      const left = output.placeholders.filter((placeholder) =>
-        text.includes(placeholder),
+/** Gives back each claim older than its lease. */
+export const releaseStaleClaims = (
+  deps: Pick<BuildDeps, 'store' | 'now'>,
+): void => {
+  const now = Date.parse(deps.now());
+  deps.store.transact(() => {
+    for (const step of deps.store.readSteps()) {
+      if (step.status !== 'starting') continue;
+      if (now - Date.parse(step.claimedAt) <= CLAIM_LEASE_MS) continue;
+      saveStep(
+        deps.store,
+        releaseStep(step, step.claimId),
+        'claim expired',
+        step.claimId,
       );
-      if (left.length > 0)
-        return [`${output.path} still holds ${left.join(', ')}.`];
-      // A pull request may change an output in review, so only the version it replaced shows it never merged.
-      const written = recorded.find((row) => row.path === output.path);
-      const isUnmerged =
-        written?.baseSha256 !== undefined &&
-        written.baseSha256 !== written.sha256 &&
-        sha256(text) === written.baseSha256;
-      return isUnmerged
-        ? [
-            `${output.path} is still the version from before the ${id} interview.`,
-          ]
-        : [];
-    }),
-  );
-  return problems.flat();
+    }
+  });
 };
 
-/** What keeps origin/main from holding the outputs and resolved state mode one step reads. */
-const stepMainProblems = async (
+/** Claims the runnable steps among `ready` again inside the transaction, so a step another process claimed is skipped. */
+const claimSteps = (
   deps: BuildDeps,
-  id: StepId,
-): Promise<readonly string[]> => {
-  const needed = STEPS[id].interviews(deps.kind);
-  const outputs = await Promise.all(
-    needed.map((interview) => outputProblems(deps, interview)),
+  ready: readonly StepId[],
+): readonly Claim[] =>
+  deps.store.transact(() =>
+    runnableSteps(deps.store.readSteps(), readInterviews(deps.store), deps.kind)
+      .filter((step) => ready.includes(step.id))
+      .flatMap((step) => {
+        const claimId = deps.newClaimId();
+        const saved = saveStep(
+          deps.store,
+          claimStep(step, claimId, deps.now()),
+          'claimed',
+          claimId,
+        );
+        if (saved.exitCode !== 0) return [];
+        return [
+          {
+            step: step.id,
+            claimId,
+            description: STEPS[step.id].title,
+            prompt: builderPrompt(step, deps.kind),
+          },
+        ];
+      }),
   );
-  const blocks = needed.includes('architecture')
-    ? await deps.stateBlocksOnMain()
-    : [];
-  return [
-    ...outputs.flat(),
-    ...(blocks.length === 0
-      ? []
-      : [`${blocks.join(', ')} still hold state-mode blocks.`]),
-  ];
+
+/** Claims every step whose dependencies are done and whose interview outputs are on origin/main. */
+export const claimRunnable = async (deps: BuildDeps): Promise<Result> => {
+  if (deps.store.readBuildStart() === undefined)
+    return refusal('The build has not started. Run /build start first.');
+  if (!deps.store.isBuildArmed())
+    return refusal(
+      'The build waits for the answer to the ticket offer. Run /build start to see it again.',
+    );
+  releaseStaleClaims(deps);
+  const candidates = runnableSteps(
+    deps.store.readSteps(),
+    readInterviews(deps.store),
+    deps.kind,
+  );
+  if (candidates.length === 0) return ok('No step can start yet.');
+  if (!(await deps.fetchMain()))
+    return refusal(
+      'Each build session starts from origin/main, and fetching it failed.',
+    );
+  const { ready, problems } = await readySteps(
+    deps,
+    candidates.map((step) => step.id),
+  );
+  if (ready.length === 0) return unmergedRefusal(problems);
+  const claims = claimSteps(deps, ready);
+  return claims.length === 0
+    ? ok('No step can start yet.')
+    : ok('', { claims });
 };
 
-const unmergedRefusal = (problems: readonly string[]): Result =>
-  refusal(
-    [
-      'Each build session starts from origin/main, which is not ready. Merge the interview outputs first.',
-      ...[...new Set(problems)].map((problem) => `- ${problem}`),
-    ].join('\n'),
-  );
+/** Answers `text`, then claims the steps that can start now. The command already applied, so a refused claim only adds its reason. */
+export const withClaims = async (
+  deps: BuildDeps,
+  text: string,
+): Promise<Result> => {
+  const claimed = await claimRunnable(deps);
+  return ok(lines(text, claimed.text), { claims: claimed.claims ?? [] });
+};
 
 /** Sessions spawn once the ticket offer is answered, or straight away when there is no offer to answer. */
-const startedBuild = (deps: BuildDeps, message: string): Result => {
-  const offerTickets =
+const startedBuild = (deps: BuildDeps, message: string): Promise<Result> => {
+  const isOffered =
     readInterviews(deps.store).ticketing.status === 'complete' &&
     !deps.store.isBuildArmed();
-  if (!offerTickets) deps.store.armBuild();
-  return json({ message, offerTickets });
+  if (isOffered) {
+    return Promise.resolve(
+      ok(
+        `${message} Claude offers to track the steps as tickets before they start.`,
+        { brief: ticketOffer(message) },
+      ),
+    );
+  }
+  deps.store.armBuild();
+  return withClaims(deps, message);
 };
 
 /** Starts the plan once at least one starting step's interviews are complete and their outputs are on origin/main. */
@@ -161,193 +211,92 @@ export const startBuild = async (deps: BuildDeps): Promise<Result> => {
     return refusal(
       'The build starts from origin/main, and fetching it failed.',
     );
-  const checked = await Promise.all(
-    gate.value.map(async (id) => ({
-      id,
-      problems: await stepMainProblems(deps, id),
-    })),
-  );
-  if (checked.every((entry) => entry.problems.length > 0)) {
-    return unmergedRefusal(checked.flatMap((entry) => entry.problems));
-  }
-  deps.store.startBuild(planFor(deps.kind));
+  const { ready, problems } = await readySteps(deps, gate.value);
+  if (ready.length === 0) return unmergedRefusal(problems);
+  const plan = planFor(deps.kind);
+  deps.store.startBuild(plan);
   deps.store.log({
     subject: 'build',
     kind: 'started',
-    detail: planFor(deps.kind).join(', '),
+    detail: plan.join(', '),
   });
-  return startedBuild(
-    deps,
-    `Started the build plan: ${planFor(deps.kind).join(', ')}.`,
-  );
+  return startedBuild(deps, `Started the build plan: ${plan.join(', ')}.`);
 };
 
 /** Lets the started build spawn its sessions, once the ticket offer is answered. */
-export const runBuild = (store: Store): Result => {
-  if (store.readBuildStart() === undefined)
+export const runBuild = (deps: BuildDeps): Promise<Result> | Result => {
+  if (deps.store.readBuildStart() === undefined)
     return refusal('The build has not started. Run /build start first.');
-  if (!store.isBuildArmed()) {
-    store.armBuild();
-    store.log({ subject: 'build', kind: 'armed', detail: '' });
+  if (!deps.store.isBuildArmed()) {
+    deps.store.armBuild();
+    deps.store.log({ subject: 'build', kind: 'armed', detail: '' });
   }
-  return ok('The build runs its steps.');
+  return withClaims(deps, 'The build runs its steps.');
 };
 
-/** The steps the mod may spawn now, with the prompt for each session. */
-export const listRunnable = async (deps: BuildDeps): Promise<Result> => {
-  if (deps.store.readBuildStart() === undefined) return json([]);
-  if (!deps.store.isBuildArmed())
-    return refusal(
-      'The build waits for the answer to the ticket offer. Run /build start to see it again.',
-    );
-  const candidates = runnableSteps(
-    deps.store.readSteps(),
-    readInterviews(deps.store),
-    deps.kind,
-  );
-  if (candidates.length === 0) return json([]);
-  if (!(await deps.fetchMain()))
-    return refusal(
-      'Each build session starts from origin/main, and fetching it failed.',
-    );
-  const checked = await Promise.all(
-    candidates.map(async (step) => ({
-      step,
-      problems: await stepMainProblems(deps, step.id),
-    })),
-  );
-  const ready = checked
-    .filter((entry) => entry.problems.length === 0)
-    .map((entry) => entry.step);
-  if (ready.length === 0) {
-    return unmergedRefusal(checked.flatMap((entry) => entry.problems));
-  }
-  return json(
-    ready.map((step) => ({
-      step: step.id,
-      description: STEPS[step.id].title,
-      prompt: builderPrompt(step, deps.kind),
-    })),
-  );
-};
-
-export const markStarted = (
-  store: Store,
-  id: StepId,
-  agentId: string,
-): Result =>
-  withStep(store, id, (step) =>
-    saveStep(store, startStep(step, agentId), 'session started', agentId),
-  );
-
-export type Report =
-  | {
-      readonly outcome: 'shipped';
-      readonly pullRequest: string;
-      readonly summary: string;
-    }
-  | { readonly outcome: 'blocked'; readonly reason: string };
-
-export const recordReport = (
-  store: Store,
-  id: StepId,
-  report: Report,
-): Result =>
-  withStep(store, id, (step) =>
-    report.outcome === 'shipped'
-      ? saveStep(
-          store,
-          shipStep(step, report.pullRequest, report.summary),
-          'shipped',
-          report.pullRequest,
-        )
-      : saveStep(
-          store,
-          failStep(step, report.reason),
-          'blocked',
-          report.reason,
-        ),
-  );
-
-/** A session that ends while its step still runs never reported, so the step fails. */
-export const recordSessionEnd = (store: Store, agentId: string): Result => {
-  const step = store
-    .readSteps()
-    .find(
-      (candidate) =>
-        candidate.status === 'running' && candidate.agentId === agentId,
-    );
-  if (step === undefined) return ok('No running step belongs to that session.');
-  return saveStep(
-    store,
-    failStep(step, 'The session ended without a report.'),
-    'session ended',
-    agentId,
-  );
-};
-
-/** Fails each running step whose session is gone, such as after Claude Code restarts. */
-export const reconcile = (
-  store: Store,
-  liveAgentIds: readonly string[],
-): Result => {
-  const lost = store
-    .readSteps()
-    .filter(
-      (step) =>
-        step.status === 'running' && !liveAgentIds.includes(step.agentId),
-    );
-  for (const step of lost) {
-    saveStep(
-      store,
-      failStep(step, `Its session is gone. Run /build retry ${step.id}.`),
-      'session lost',
-      '',
-    );
-  }
-  return ok(
-    lost.length === 0
-      ? 'Every running step has its session.'
-      : `Lost the sessions of ${lost.map((step) => step.id).join(', ')}.`,
-  );
-};
-
-/** Completes each step whose pull request merged and fails each one whose pull request closed. */
-export const syncReviews = async (deps: BuildDeps): Promise<Result> => {
+/** Completes each step whose pull request merged and fails each one whose pull request closed, and names each change. */
+const syncChanges = async (deps: BuildDeps): Promise<readonly string[]> => {
   const reviews = deps.store
     .readSteps()
     .filter((step) => step.status === 'review');
-  const lines: string[] = [];
+  const changes: string[] = [];
   for (const step of reviews) {
     if (step.status !== 'review') continue;
-    const state = await deps.pullRequestState(step.pullRequest);
-    if (state === 'merged')
-      lines.push(
-        saveStep(deps.store, mergeStep(step), 'merged', step.pullRequest).text,
+    const view = await deps.viewPullRequest(step.pullRequest);
+    if (view?.state === 'merged') {
+      changes.push(
+        withStep(deps.store, step.id, (current) =>
+          saveStep(deps.store, mergeStep(current), 'merged', step.pullRequest),
+        ).text,
       );
-    if (state === 'closed') {
-      lines.push(
-        saveStep(
-          deps.store,
-          failStep(step, `${step.pullRequest} closed without merging.`),
-          'closed',
-          step.pullRequest,
+    }
+    if (view?.state === 'closed') {
+      changes.push(
+        withStep(deps.store, step.id, (current) =>
+          saveStep(
+            deps.store,
+            failStep(current, `${step.pullRequest} closed without merging.`),
+            'closed',
+            step.pullRequest,
+          ),
         ).text,
       );
     }
   }
-  return ok(lines.length === 0 ? 'No pull request changed.' : lines.join('\n'));
+  return changes;
 };
 
-export const confirmMerge = (store: Store, id: StepId): Result =>
-  withStep(store, id, (step) =>
-    saveStep(store, mergeStep(step), 'merged', 'confirmed by the user'),
+/** What `/build` does: syncs the pull requests in review, then claims the steps that can start. */
+export const continueBuild = async (deps: BuildDeps): Promise<Result> => {
+  const changes = await syncChanges(deps);
+  return withClaims(
+    deps,
+    changes.length === 0 ? 'No pull request changed.' : lines(...changes),
   );
+};
 
-export const retry = (store: Store, id: StepId): Result =>
-  withStep(store, id, (step) =>
-    saveStep(store, retryStep(step), 'retried', `attempt ${step.attempt + 1}`),
+/**
+ * What the periodic tick does: syncs the pull requests in review and, with auto-advance on, claims the steps that can
+ * start. With it off, it names the steps a merge made ready. It answers nothing when nothing changed.
+ */
+export const tickBuild = async (deps: BuildDeps): Promise<Result> => {
+  if (!deps.store.isBuildArmed()) return ok('');
+  const changes = await syncChanges(deps);
+  if (deps.store.isAutoAdvance()) {
+    const claimed = await claimRunnable(deps);
+    return ok(lines(...changes), { claims: claimed.claims ?? [] });
+  }
+  const ready = runnableSteps(
+    deps.store.readSteps(),
+    readInterviews(deps.store),
+    deps.kind,
   );
+  const readiness =
+    changes.length === 0 || ready.length === 0
+      ? ''
+      : `Ready to start: ${ready.map((step) => step.id).join(', ')}. Run /build to start them.`;
+  return ok(lines(...changes, readiness));
+};
 
 export const recordTicket = (
   store: Store,

@@ -176,4 +176,93 @@ describe('the store', () => {
     expect(store.isBuildArmed()).toBe(false);
     store.close();
   });
+
+  test('keeps a claim and the pull request a step builds on', () => {
+    const store = openStore(':memory:', now);
+    const prior = {
+      pullRequest: 'https://github.com/org/repo/pull/1',
+      summary: 'Built.',
+    };
+    store.startBuild(['core', 'shell', 'infra']);
+    store.writeStep({
+      id: 'core',
+      attempt: 2,
+      status: 'starting',
+      claimId: 'claim-1',
+      claimedAt: now(),
+      prior: { ...prior, state: 'open' },
+    });
+    store.writeStep({
+      id: 'shell',
+      attempt: 2,
+      status: 'pending',
+      prior: { ...prior, state: 'merged' },
+    });
+    store.writeStep({
+      id: 'infra',
+      attempt: 1,
+      status: 'skipped',
+      reason: 'Built by hand.',
+    });
+
+    expect(store.readSteps()).toEqual([
+      {
+        id: 'core',
+        attempt: 2,
+        status: 'starting',
+        claimId: 'claim-1',
+        claimedAt: now(),
+        prior: { ...prior, state: 'open' },
+      },
+      {
+        id: 'shell',
+        attempt: 2,
+        status: 'pending',
+        prior: { ...prior, state: 'merged' },
+      },
+      { id: 'infra', attempt: 1, status: 'skipped', reason: 'Built by hand.' },
+    ]);
+  });
+
+  test('turns auto-advance on and off for a started build', () => {
+    const store = openStore(':memory:', now);
+    store.startBuild(['core']);
+    expect(store.isAutoAdvance()).toBe(false);
+
+    store.setAutoAdvance(true);
+    expect(store.isAutoAdvance()).toBe(true);
+    store.setAutoAdvance(false);
+    expect(store.isAutoAdvance()).toBe(false);
+  });
+
+  test('adds the claim columns to a schema 2 database', () => {
+    const path = databasePath();
+    const legacy = new Database(path);
+    legacy.run(`
+      create table build (id integer primary key check (id = 1), started_at text not null, armed_at text);
+      create table steps (id text primary key, status text not null, attempt integer not null, agent_id text,
+        pull_request text, summary text, reason text, ticket text, updated_at text not null);
+      insert into build values (1, 'then', 'then');
+      insert into steps (id, status, attempt, agent_id, updated_at) values ('core', 'running', 1, 'agent-1', 'then');
+      pragma user_version = 2;
+    `);
+    legacy.close();
+
+    const store = openStore(path, now);
+
+    expect(store.readSteps()).toEqual([
+      { id: 'core', attempt: 1, status: 'running', agentId: 'agent-1' },
+    ]);
+    expect(store.isAutoAdvance()).toBe(false);
+    store.close();
+  });
+
+  test('refuses a database a newer orchestrator wrote', () => {
+    const path = databasePath();
+    const newer = new Database(path);
+    newer.run('pragma user_version = 99');
+    newer.close();
+
+    expect(() => openStore(path, now)).toThrow('schema 99');
+  });
 });

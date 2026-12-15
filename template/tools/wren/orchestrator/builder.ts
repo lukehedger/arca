@@ -1,6 +1,6 @@
 import { TOOLS } from './brief.ts';
 // What each build step asks of its wren session. It imports no Node module, because the Claude Code mod imports it.
-import { type StepRecord, STEPS } from './build-plan.ts';
+import { type Prior, type StepRecord, STEPS } from './build-plan.ts';
 import type { ProjectKind, StepId } from './vocabulary.ts';
 
 const GOALS: Readonly<Record<StepId, (kind: ProjectKind) => string>> = {
@@ -46,19 +46,46 @@ const GOALS: Readonly<Record<StepId, (kind: ProjectKind) => string>> = {
 export const BUILDER_DUTIES = [
   'You are a wren session that runs one step of the build plan. Claude Code started you in your own worktree from origin/main.',
   'Read CLAUDE.md, ARCHITECTURE.md and DOMAIN.md before you change anything, plus CONTRIBUTING.md and AGENTS.md once they exist. Stay inside your step.',
-  'Run bun install, then bun verify, and fix what it reports. Commit on the worktree branch, push it and open a pull request with auto-merge enabled, as .claude/commands/ship.md describes.',
+  'Run bun install, then bun verify, and fix what it reports. Commit on the worktree branch, push it and open a pull request with auto-merge enabled, as .claude/commands/ship.md describes. When your brief names a pull request to revise, push to its branch instead and open none.',
   `Then call ${TOOLS.report} with your step, the outcome "shipped", the pull request URL and a summary of two sentences or fewer.`,
   `If you cannot finish, call ${TOOLS.report} with the outcome "blocked" and the reason. Never end without a report.`,
 ].join('\n');
+
+const ticketLine = (step: StepRecord): readonly string[] =>
+  step.ticket === undefined
+    ? []
+    : [
+        `Reference the ticket ${step.ticket} in the pull request, as the tickets skill describes.`,
+      ];
+
+/** A redo starts from origin/main, which already holds the work it refines. */
+const refineLine = (prior: Prior | undefined): readonly string[] =>
+  prior?.state === 'merged'
+    ? [
+        `This step ran before and merged ${prior.pullRequest}${prior.summary === '' ? '.' : `: ${prior.summary}`} Its code is on origin/main. Read it and the changes since, then change what this attempt needs rather than building the step again.`,
+      ]
+    : [];
 
 export const builderPrompt = (step: StepRecord, kind: ProjectKind): string =>
   [
     `Step: ${step.id} (${STEPS[step.id].title}), attempt ${step.attempt}.`,
     GOALS[step.id](kind),
-    ...(step.ticket === undefined
-      ? []
-      : [
-          `Reference the ticket ${step.ticket} in the pull request, as the tickets skill describes.`,
-        ]),
+    ...refineLine(step.status === 'pending' ? step.prior : undefined),
+    ...ticketLine(step),
     `Report with ${TOOLS.report} and step "${step.id}" when you are done.`,
+  ].join('\n\n');
+
+/** The brief for a session that addresses the review feedback on a step's open pull request. */
+export const revisionPrompt = (
+  step: StepRecord,
+  pullRequest: string,
+  branch: string,
+): string =>
+  [
+    `Step: ${step.id} (${STEPS[step.id].title}), attempt ${step.attempt}: address the review feedback on ${pullRequest}.`,
+    `Claude Code started you from origin/main. Work on the pull request's branch instead: run git fetch origin ${branch}, then git switch --detach FETCH_HEAD. Another worktree may hold the branch, so never check it out by name.`,
+    `Read every review comment and conversation comment: gh pr view ${pullRequest} --comments, and gh api for the inline comments on the pull request. Address each one, or reply with the reason you did not.`,
+    `Run bun install, then bun verify, and fix what it reports. Commit and push to the same branch with git push origin HEAD:${branch}. Never open a new pull request.`,
+    ...ticketLine(step),
+    `Then call ${TOOLS.report} with step "${step.id}", the outcome "shipped", the pull request ${pullRequest} and a summary of two sentences or fewer. If you cannot finish, report "blocked" with the reason. The pull request stays in review either way.`,
   ].join('\n\n');

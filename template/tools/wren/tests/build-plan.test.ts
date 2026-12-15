@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildGate,
-  failStep,
-  mergeStep,
+  claimStep,
+  downstreamOf,
+  isWatching,
   planFor,
-  retryStep,
   runnableSteps,
   shipStep,
+  skipStep,
   type StepRecord,
   startStep,
   stepGate,
@@ -55,6 +56,15 @@ const applied = (outcome: Outcome<StepRecord>): StepRecord => {
   if (outcome.outcome === 'refused') throw new Error(outcome.reason);
   return outcome.value;
 };
+
+const AT = '2026-01-01T00:00:00.000Z';
+
+const PULL_REQUEST = 'https://github.com/org/repo/pull/1';
+
+const run = (step: StepRecord, agentId = 'agent-1'): StepRecord =>
+  applied(
+    startStep(applied(claimStep(step, 'claim-1', AT)), 'claim-1', agentId),
+  );
 
 const pending = (id: StepId): StepRecord => ({
   id,
@@ -142,7 +152,12 @@ describe('the build gate', () => {
     });
     expect(
       buildGate(
-        interviews('migration', ['domain', 'architecture', 'ticketing', 'sdlc']),
+        interviews('migration', [
+          'domain',
+          'architecture',
+          'ticketing',
+          'sdlc',
+        ]),
         'migration',
       ),
     ).toEqual({
@@ -209,55 +224,59 @@ describe('the step order', () => {
 
   test('waits for a step in review, because the next session starts from origin/main', () => {
     const steps = [
-      applied(
-        shipStep(applied(startStep(pending('core'), 'agent-1')), 'pr', 'done'),
-      ),
+      applied(shipStep(run(pending('core')), 'pr', 'done')),
       pending('shell'),
     ];
 
     expect(runnableIds(steps, 'greenfield')).toEqual([]);
   });
+
+  test('lets a skipped step unblock the steps that depend on it', () => {
+    const steps = [
+      applied(skipStep(pending('core'), 'Built by hand.')),
+      pending('shell'),
+    ];
+
+    expect(runnableIds(steps, 'greenfield')).toEqual(['shell']);
+  });
+
+  test('names every step downstream of one', () => {
+    expect(downstreamOf('core', 'greenfield')).toEqual([
+      'shell',
+      'infra',
+      'pipelines',
+    ]);
+    expect(downstreamOf('prepare-migration', 'migration')).toEqual([
+      'shell',
+      'infra',
+      'pipelines',
+    ]);
+    expect(downstreamOf('pipelines', 'greenfield')).toEqual([]);
+  });
 });
 
-describe('a step', () => {
-  test('runs, ships, merges and completes', () => {
-    const running = applied(startStep(pending('core'), 'agent-1'));
-    const review = applied(
-      shipStep(
-        running,
-        'https://github.com/org/repo/pull/1',
-        'Built the core.',
-      ),
-    );
+describe('the periodic tick', () => {
+  const all = interviews('greenfield');
 
-    expect(applied(mergeStep(review))).toEqual({
-      id: 'core',
-      attempt: 1,
-      status: 'complete',
-      pullRequest: 'https://github.com/org/repo/pull/1',
-      summary: 'Built the core.',
-    });
+  test('watches a pull request in review whether or not auto-advance is on', () => {
+    const steps = [
+      applied(shipStep(run(pending('core')), PULL_REQUEST, '')),
+      pending('shell'),
+    ];
+
+    expect(isWatching(steps, all, 'greenfield', false)).toBe(true);
   });
 
-  test('fails and runs again as a new attempt with its ticket', () => {
-    const running = applied(
-      startStep({ ...pending('core'), ticket: 'PAY-1' }, 'agent-1'),
-    );
-    const failed = applied(
-      failStep(running, 'The session ended without a report.'),
-    );
+  test('watches a step that can start only with auto-advance on', () => {
+    const steps = [pending('core'), pending('shell')];
 
-    expect(applied(retryStep(failed))).toEqual({
-      id: 'core',
-      attempt: 2,
-      status: 'pending',
-      ticket: 'PAY-1',
-    });
+    expect(isWatching(steps, all, 'greenfield', false)).toBe(false);
+    expect(isWatching(steps, all, 'greenfield', true)).toBe(true);
   });
 
-  test('refuses a transition from the wrong status', () => {
-    expect(startStep(complete('core'), 'agent-1').outcome).toBe('refused');
-    expect(shipStep(pending('core'), 'pr', '').outcome).toBe('refused');
-    expect(retryStep(pending('core')).outcome).toBe('refused');
+  test('has nothing to watch while a step runs and the rest wait for it', () => {
+    const steps = [run(pending('core')), pending('shell')];
+
+    expect(isWatching(steps, all, 'greenfield', true)).toBe(false);
   });
 });

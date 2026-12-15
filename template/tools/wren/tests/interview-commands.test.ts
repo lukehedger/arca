@@ -40,10 +40,13 @@ describe('an interview command', () => {
     const result = changeInterview(fakes, 'start', 'ticketing');
 
     expect(result.exitCode).toBe(0);
-    expect(result.text).toContain(
+    expect(result.text).toBe(
+      'The ticketing interview is in progress. Claude asks its questions next.',
+    );
+    expect(result.brief).toContain(
       'Next question (ticketing/tracker): Where does the team track work?',
     );
-    expect(result.text).toContain('mcp__wren__interview_answer');
+    expect(result.brief).toContain('mcp__wren__interview_answer');
   });
 
   test('resumes a paused interview at its next unanswered question', () => {
@@ -54,8 +57,8 @@ describe('an interview command', () => {
 
     const resumed = changeInterview(fakes, 'resume', 'ticketing');
 
-    expect(resumed.text).toContain('- tracker: jira');
-    expect(resumed.text).toContain('Next question (ticketing/jira-site)');
+    expect(resumed.brief).toContain('- tracker: jira');
+    expect(resumed.brief).toContain('Next question (ticketing/jira-site)');
   });
 
   test('briefs an interview with the choices of the other complete interviews', () => {
@@ -66,7 +69,7 @@ describe('an interview command', () => {
       }),
     );
 
-    expect(changeInterview(fakes, 'start', 'domain').text).toContain(
+    expect(changeInterview(fakes, 'start', 'domain').brief).toContain(
       '- architecture/state-mode: crud',
     );
   });
@@ -96,7 +99,7 @@ describe('an interview command', () => {
     const fakes = createFakes('greenfield');
     fakes.store.writeInterview(answeredRecord('sdlc', 'greenfield'));
 
-    expect(changeInterview(fakes, 'resume', 'sdlc').text).toContain(
+    expect(changeInterview(fakes, 'resume', 'sdlc').brief).toContain(
       'Write its outputs:\n- CONTRIBUTING.md',
     );
   });
@@ -317,7 +320,7 @@ describe('completing an interview', () => {
 
     const result = changeInterview(fakes, 'redo', 'sdlc');
 
-    expect(result.text).toContain('attempt 2');
+    expect(result.brief).toContain('attempt 2');
     expect(fakes.store.readInterview('sdlc')).toMatchObject({
       status: 'in-progress',
       attempt: 2,

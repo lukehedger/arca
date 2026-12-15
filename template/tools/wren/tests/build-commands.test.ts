@@ -1,21 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
-  confirmMerge,
-  listRunnable,
-  markStarted,
-  recordReport,
-  recordSessionEnd,
+  claimRunnable,
+  continueBuild,
   recordTicket,
-  reconcile,
-  retry,
   runBuild,
   showDisplay,
   startBuild,
-  syncReviews,
+  tickBuild,
+  watchesBuild,
 } from '../orchestrator/build-commands.ts';
 import { requiredInterviews } from '../orchestrator/build-plan.ts';
+import { setAutoAdvance } from '../orchestrator/build-recovery.ts';
+import { markStarted, recordReport } from '../orchestrator/build-sessions.ts';
 import { INTERVIEWS } from '../orchestrator/interviews/index.ts';
+import type { Result } from '../orchestrator/result.ts';
 import {
   INTERVIEW_IDS,
   type InterviewId,
@@ -44,10 +43,8 @@ const completeInterviews = (fakes: Fakes, kind: ProjectKind): void => {
       fakes.main.set(output.path, 'Written.');
 };
 
-const runnable = async (fakes: Fakes): Promise<readonly string[]> =>
-  JSON.parse((await listRunnable(fakes)).text).map(
-    (entry: { readonly step: string }) => entry.step,
-  );
+const claimed = (result: Result): readonly string[] =>
+  (result.claims ?? []).map((claim) => claim.step);
 
 const sha256 = (text: string): string =>
   createHash('sha256').update(text).digest('hex');
@@ -63,7 +60,7 @@ describe('starting the build', () => {
       exitCode: 1,
       text: 'No build step can start yet. The core step waits for architecture.',
     });
-    expect(await runnable(fakes)).toEqual([]);
+    expect(claimed(await claimRunnable(fakes))).toEqual([]);
   });
 
   test('starts core without ticketing or sdlc and arms immediately', async () => {
@@ -71,14 +68,16 @@ describe('starting the build', () => {
     completeInterview(fakes, 'greenfield', 'domain');
     completeInterview(fakes, 'greenfield', 'architecture');
 
-    expect(JSON.parse(showDisplay(fakes).text).pane).toContain(
+    expect(showDisplay(fakes).pane).toContain(
       'Ready to start: core. Run `/build start`.',
     );
-    expect(JSON.parse((await startBuild(fakes)).text)).toEqual({
-      message: 'Started the build plan: core, shell, infra, pipelines.',
-      offerTickets: false,
-    });
-    expect(await runnable(fakes)).toEqual(['core']);
+    const started = await startBuild(fakes);
+
+    expect(started.text).toBe(
+      'Started the build plan: core, shell, infra, pipelines.',
+    );
+    expect(started.brief).toBeUndefined();
+    expect(claimed(started)).toEqual(['core']);
   });
 
   test('starts prepare-migration before domain and architecture, even while state-mode blocks remain', async () => {
@@ -86,12 +85,12 @@ describe('starting the build', () => {
     completeInterview(fakes, 'migration', 'migration');
     fakes.stateBlocks.push('DOMAIN.md');
 
-    expect(JSON.parse((await startBuild(fakes)).text)).toEqual({
-      message:
-        'Started the build plan: core, shell, infra, pipelines, prepare-migration.',
-      offerTickets: false,
-    });
-    expect(await runnable(fakes)).toEqual(['prepare-migration']);
+    const started = await startBuild(fakes);
+
+    expect(started.text).toBe(
+      'Started the build plan: core, shell, infra, pipelines, prepare-migration.',
+    );
+    expect(claimed(started)).toEqual(['prepare-migration']);
   });
 
   test('refuses while origin/main lacks an output or still holds its placeholder', async () => {
@@ -154,49 +153,118 @@ describe('starting the build', () => {
     const fakes = createFakes('migration');
     completeInterviews(fakes, 'migration');
 
-    expect(JSON.parse((await startBuild(fakes)).text)).toEqual({
-      message:
-        'Started the build plan: core, shell, infra, pipelines, prepare-migration.',
-      offerTickets: true,
-    });
-    expect((await listRunnable(fakes)).exitCode).toBe(1);
-    expect(JSON.parse((await startBuild(fakes)).text)).toEqual({
-      message: 'The build has already started.',
-      offerTickets: true,
-    });
+    const offered = await startBuild(fakes);
+    expect(offered.text).toBe(
+      'Started the build plan: core, shell, infra, pipelines, prepare-migration. Claude offers to track the steps as tickets before they start.',
+    );
+    expect(offered.brief).toContain('mcp__wren__build_ticket');
+    expect(claimed(offered)).toEqual([]);
+    expect((await claimRunnable(fakes)).exitCode).toBe(1);
+    expect((await startBuild(fakes)).brief).toContain('mcp__wren__build_run');
 
-    expect(runBuild(fakes.store).exitCode).toBe(0);
-    expect(await runnable(fakes)).toEqual(['core', 'prepare-migration']);
-    expect(JSON.parse((await startBuild(fakes)).text).offerTickets).toBe(false);
+    expect(claimed(await runBuild(fakes))).toEqual([
+      'core',
+      'prepare-migration',
+    ]);
+    const again = await startBuild(fakes);
+    expect(again.brief).toBeUndefined();
+    expect(again.text).toBe(
+      'The build has already started.\nNo step can start yet.',
+    );
   });
 });
 
 describe('a running build', () => {
-  const started = async (): Promise<Fakes> => {
+  /** A build whose ticket offer was answered, with its first claims. */
+  const started = async (): Promise<{ fakes: Fakes; first: Result }> => {
     const fakes = createFakes('greenfield');
     completeInterviews(fakes, 'greenfield');
     await startBuild(fakes);
-    runBuild(fakes.store);
-    return fakes;
+    return { fakes, first: await runBuild(fakes) };
   };
 
-  test('runs the next step once a pull request merges', async () => {
-    const fakes = await started();
-    recordTicket(fakes.store, 'core', '#12');
-    expect(JSON.parse((await listRunnable(fakes)).text)[0].prompt).toContain(
-      'Reference the ticket #12',
-    );
-    markStarted(fakes.store, 'core', 'agent-1');
-    recordReport(fakes.store, 'core', {
+  const ship = (fakes: Fakes, first: Result): void => {
+    const [claim] = first.claims ?? [];
+    if (claim === undefined) throw new Error('Nothing was claimed.');
+    markStarted(fakes.store, claim.step, claim.claimId, 'agent-1');
+    recordReport(fakes.store, claim.step, {
       outcome: 'shipped',
       pullRequest: PULL_REQUEST,
       summary: 'Built.',
     });
+  };
 
-    expect(await runnable(fakes)).toEqual([]);
+  test('claims each step once, so a second call spawns nothing', async () => {
+    const { fakes, first } = await started();
+
+    expect(claimed(first)).toEqual(['core']);
+    expect(await claimRunnable(fakes)).toEqual({
+      exitCode: 0,
+      text: 'No step can start yet.',
+    });
+  });
+
+  test('briefs a step with its ticket', async () => {
+    const fakes = createFakes('greenfield');
+    completeInterviews(fakes, 'greenfield');
+    await startBuild(fakes);
+    recordTicket(fakes.store, 'core', '#12');
+
+    expect((await runBuild(fakes)).claims?.[0]?.prompt).toContain(
+      'Reference the ticket #12',
+    );
+  });
+
+  test('marks the next step ready once a pull request merges, and claims it on /build', async () => {
+    const { fakes, first } = await started();
+    ship(fakes, first);
+
+    expect(watchesBuild(fakes)).toBe(true);
+    expect(await tickBuild(fakes)).toEqual({ exitCode: 0, text: '' });
     fakes.pullRequests.set(PULL_REQUEST, 'merged');
-    await syncReviews(fakes);
-    expect(await runnable(fakes)).toEqual(['shell']);
+    expect(await tickBuild(fakes)).toEqual({
+      exitCode: 0,
+      text: 'The core step is complete.\nReady to start: shell. Run /build to start them.',
+    });
+    expect(showDisplay(fakes).band).toBe(
+      'arca build 1/4 · core complete · shell ready · infra pending · pipelines pending',
+    );
+    expect(watchesBuild(fakes)).toBe(false);
+    expect(claimed(await continueBuild(fakes))).toEqual(['shell']);
+  });
+
+  test('claims the next step from the tick with auto-advance on', async () => {
+    const { fakes, first } = await started();
+    ship(fakes, first);
+    await setAutoAdvance(fakes, true);
+    fakes.pullRequests.set(PULL_REQUEST, 'merged');
+
+    const ticked = await tickBuild(fakes);
+
+    expect(ticked.text).toBe('The core step is complete.');
+    expect(claimed(ticked)).toEqual(['shell']);
+    expect(showDisplay(fakes).band).toBe(
+      'arca build 1/4 auto · core complete · shell starting · infra pending · pipelines pending',
+    );
+  });
+
+  test('fails a step whose pull request closed', async () => {
+    const { fakes, first } = await started();
+    ship(fakes, first);
+    fakes.pullRequests.set(PULL_REQUEST, 'closed');
+
+    expect((await continueBuild(fakes)).text).toBe(
+      'The core step is failed.\nNo step can start yet.',
+    );
+  });
+
+  test('ticks with nothing to do before the build is armed', async () => {
+    const fakes = createFakes('greenfield');
+    completeInterviews(fakes, 'greenfield');
+    await startBuild(fakes);
+
+    expect(watchesBuild(fakes)).toBe(false);
+    expect(await tickBuild(fakes)).toEqual({ exitCode: 0, text: '' });
   });
 
   test('holds pipelines until sdlc completes and merges to origin/main', async () => {
@@ -214,63 +282,29 @@ describe('a running build', () => {
       });
     }
 
-    expect(await runnable(fakes)).toEqual([]);
-    expect(JSON.parse(showDisplay(fakes).text).pane).toContain(
+    expect(claimed(await claimRunnable(fakes))).toEqual([]);
+    expect(showDisplay(fakes).pane).toContain(
       'The pipelines step waits for sdlc.',
     );
 
-    fakes.store.writeInterview(answeredRecord('sdlc', 'greenfield', 'complete'));
-    const unmerged = await listRunnable(fakes);
+    fakes.store.writeInterview(
+      answeredRecord('sdlc', 'greenfield', 'complete'),
+    );
+    const unmerged = await claimRunnable(fakes);
     expect(unmerged.exitCode).toBe(1);
     expect(unmerged.text).toContain('CONTRIBUTING.md is missing.');
 
     for (const output of INTERVIEWS.sdlc.outputs)
       fakes.main.set(output.path, 'Written.');
-    expect(await runnable(fakes)).toEqual(['pipelines']);
+    expect(claimed(await claimRunnable(fakes))).toEqual(['pipelines']);
   });
 
-  test('fails a step whose session ends without a report and runs it again on a retry', async () => {
-    const fakes = await started();
-    markStarted(fakes.store, 'core', 'agent-1');
-    recordSessionEnd(fakes.store, 'agent-1');
+  test('gives back a claim older than its lease, so the step can start again', async () => {
+    const { fakes } = await started();
+    fakes.clock.now = '2026-01-01T00:04:00.000Z';
+    expect(claimed(await claimRunnable(fakes))).toEqual([]);
 
-    expect(fakes.store.readSteps()[0]).toMatchObject({
-      status: 'failed',
-      reason: 'The session ended without a report.',
-    });
-    retry(fakes.store, 'core');
-    expect(await runnable(fakes)).toEqual(['core']);
-  });
-
-  test('fails a running step whose session is gone', async () => {
-    const fakes = await started();
-    markStarted(fakes.store, 'core', 'agent-1');
-
-    expect(reconcile(fakes.store, ['agent-2']).text).toBe(
-      'Lost the sessions of core.',
-    );
-    expect(fakes.store.readSteps()[0]?.status).toBe('failed');
-  });
-
-  test('completes a step the user confirms merged', async () => {
-    const fakes = await started();
-    markStarted(fakes.store, 'core', 'agent-1');
-    recordReport(fakes.store, 'core', {
-      outcome: 'shipped',
-      pullRequest: PULL_REQUEST,
-      summary: '',
-    });
-
-    expect(confirmMerge(fakes.store, 'core').text).toBe(
-      'The core step is complete.',
-    );
-  });
-
-  test('shows the plan in the band once it starts', async () => {
-    const fakes = await started();
-
-    expect(JSON.parse(showDisplay(fakes).text).band).toBe(
-      'arca build 0/4 · core pending · shell pending · infra pending · pipelines pending',
-    );
+    fakes.clock.now = '2026-01-01T00:06:00.000Z';
+    expect(claimed(await claimRunnable(fakes))).toEqual(['core']);
   });
 });

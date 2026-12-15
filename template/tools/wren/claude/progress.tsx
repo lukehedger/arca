@@ -1,5 +1,5 @@
 import { atom, type EngineInterface, type On, read, update } from 'claude-code';
-import { parseDisplay, runArca } from './arca-cli.ts';
+import type { Display } from '../orchestrator/display.ts';
 
 // The band above the prompt shows the interviews, then the build plan. The pane shows both in full.
 
@@ -11,11 +11,21 @@ const display = atom(
   { shape: 'display-1' },
 );
 
-/** Reads the progress the band and the pane draw. */
-export async function refreshDisplay($: EngineInterface): Promise<void> {
-  const shown = await runArca($, ['display']);
-  const parsed = shown.isOk ? parseDisplay(shown.text) : undefined;
-  if (parsed !== undefined) await update($, display, () => parsed);
+/** Whether the periodic tick has work, as the orchestrator last answered. */
+const watching = atom({ plugin: 'wren', key: 'isWatching' } as const, false);
+
+/** Draws the progress the orchestrator answered with. */
+export async function applyDisplay(
+  $: EngineInterface,
+  shown: Display,
+  isWatching: boolean,
+): Promise<void> {
+  await update($, display, () => shown);
+  await update($, watching, () => isWatching);
+}
+
+export function isWatching($: EngineInterface): Promise<boolean> {
+  return read($, watching);
 }
 
 export const registerProgress = (on: On): void => {
