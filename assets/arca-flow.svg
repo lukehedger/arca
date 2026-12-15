@@ -86,5 +86,7 @@
   <text x="999" y="521" font-size="20">Decides by domain rules. No I/O.</text>
 
   <rect x="60" y="606" width="1320" height="52" rx="10" fill="#EBEEE6"/>
-  <text x="80" y="639" font-size="20">arca's custom coding agent, running on Opus 5.5</text>
+  <text x="80" y="639" font-size="18" font-weight="bold" letter-spacing="1.5">WREN</text>
+  <path d="M198 618v28" stroke="#ACB9AE" stroke-width="2"/>
+  <text x="222" y="639" font-size="20">arca's custom coding agent, running on Opus 5.5</text>
 </svg>
