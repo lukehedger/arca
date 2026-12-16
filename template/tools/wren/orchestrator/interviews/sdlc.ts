@@ -87,14 +87,9 @@ export const sdlcInterview = {
         '<environments>',
         '<approvals>',
         '<dependency updates>',
+        '<agent autonomy>',
+        '<migration scope>',
       ],
-    },
-    {
-      path: 'AGENTS.md',
-      template: 'tools/wren/orchestrator/templates/agents.md',
-      instructions:
-        'Copy the template to the output path and fill each placeholder from the answers. Point at CLAUDE.md, ARCHITECTURE.md and DOMAIN.md for every other rule. Never copy them.',
-      placeholders: ['<agent autonomy>', '<migration scope>'],
     },
   ],
 } as const satisfies InterviewScript;

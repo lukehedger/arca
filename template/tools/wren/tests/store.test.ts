@@ -107,16 +107,16 @@ describe('the store', () => {
 
   test('replaces the outputs of an interview on each completion', () => {
     const store = openStore(':memory:', now);
-    store.writeOutputs('sdlc', 1, [
-      { path: 'AGENTS.md', sha256: 'a', baseSha256: undefined },
-      { path: 'CONTRIBUTING.md', sha256: 'b', baseSha256: undefined },
+    store.writeOutputs('migration', 1, [
+      { path: 'docs/migration-plan.md', sha256: 'a', baseSha256: undefined },
+      { path: 'docs/parity-tests.md', sha256: 'b', baseSha256: undefined },
     ]);
-    store.writeOutputs('sdlc', 2, [
-      { path: 'AGENTS.md', sha256: 'c', baseSha256: 'a' },
+    store.writeOutputs('migration', 2, [
+      { path: 'docs/migration-plan.md', sha256: 'c', baseSha256: 'a' },
     ]);
 
-    expect(store.readOutputs('sdlc')).toEqual([
-      { path: 'AGENTS.md', sha256: 'c', baseSha256: 'a' },
+    expect(store.readOutputs('migration')).toEqual([
+      { path: 'docs/migration-plan.md', sha256: 'c', baseSha256: 'a' },
     ]);
   });
 
@@ -130,7 +130,7 @@ describe('the store', () => {
       answers: { branching: 'trunk' },
     });
     store.writeOutputs('sdlc', 1, [
-      { path: 'AGENTS.md', sha256: 'a', baseSha256: undefined },
+      { path: 'CONTRIBUTING.md', sha256: 'a', baseSha256: undefined },
     ]);
     store.writeInterview({
       id: 'sdlc',
@@ -162,7 +162,7 @@ describe('the store', () => {
       create table outputs (interview_id text not null, path text not null, attempt integer not null,
         sha256 text not null, written_at text not null, primary key (interview_id, path));
       create table build (id integer primary key check (id = 1), started_at text not null);
-      insert into outputs values ('sdlc', 'AGENTS.md', 1, 'a', 'then');
+      insert into outputs values ('sdlc', 'CONTRIBUTING.md', 1, 'a', 'then');
       insert into build values (1, 'then');
       pragma user_version = 1;
     `);
@@ -171,7 +171,7 @@ describe('the store', () => {
     const store = openStore(path, now);
 
     expect(store.readOutputs('sdlc')).toEqual([
-      { path: 'AGENTS.md', sha256: 'a', baseSha256: undefined },
+      { path: 'CONTRIBUTING.md', sha256: 'a', baseSha256: undefined },
     ]);
     expect(store.isBuildArmed()).toBe(false);
     store.close();

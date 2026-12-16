@@ -22,9 +22,9 @@ The one exception is `.github/`. GitHub reads workflows and CODEOWNERS only at t
 
 ## Interviews and build
 
-The wren plugin runs the arca orchestrator. `README.md` describes its commands. When the orchestrator gives you an interview brief, follow it: ask one question at a time, record each confirmed answer with its tool and write the outputs in a worktree. Never edit `.arca/` by hand.
+The wren plugin runs the arca orchestrator. `/arca` lists its commands. When the orchestrator gives you an interview brief, follow it: ask one question at a time, record each confirmed answer with its tool and write the outputs in a worktree. Never edit `.arca/` by hand.
 
-**[MUST]** Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) once the `sdlc` interview has written them.
+**[MUST]** Follow [CONTRIBUTING.md](CONTRIBUTING.md) once the `sdlc` interview has written it.
 
 ## Dependencies
 

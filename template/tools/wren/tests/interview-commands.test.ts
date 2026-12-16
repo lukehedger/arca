@@ -106,7 +106,7 @@ describe('an interview command', () => {
 });
 
 describe('completing an interview', () => {
-  test('refuses while an output is missing or holds a placeholder', async () => {
+  test('refuses while an output holds a placeholder', async () => {
     const fakes = createFakes('greenfield');
     fakes.store.writeInterview(answeredRecord('sdlc', 'greenfield'));
     fakes.files.set(
@@ -118,7 +118,20 @@ describe('completing an interview', () => {
 
     expect(result).toEqual({
       exitCode: 1,
-      text: 'The interview is not complete:\nCONTRIBUTING.md still holds <branching>.\nAGENTS.md does not exist in /work/app.',
+      text: 'The interview is not complete:\nCONTRIBUTING.md still holds <branching>.',
+    });
+    expect(fakes.store.readInterview('sdlc').status).toBe('in-progress');
+  });
+
+  test('refuses while an output is missing', async () => {
+    const fakes = createFakes('greenfield');
+    fakes.store.writeInterview(answeredRecord('sdlc', 'greenfield'));
+
+    const result = await finishInterview(fakes, 'sdlc', '/work');
+
+    expect(result).toEqual({
+      exitCode: 1,
+      text: 'The interview is not complete:\nCONTRIBUTING.md does not exist in /work/app.',
     });
     expect(fakes.store.readInterview('sdlc').status).toBe('in-progress');
   });
@@ -137,7 +150,7 @@ describe('completing an interview', () => {
     expect(fakes.store.readInterview('sdlc').status).toBe('complete');
     expect(
       fakes.store.readOutputs('sdlc').map((output) => output.path),
-    ).toEqual(['AGENTS.md', 'CONTRIBUTING.md']);
+    ).toEqual(['CONTRIBUTING.md']);
   });
 
   test('reports that core is ready once domain and architecture complete', async () => {
@@ -188,20 +201,15 @@ describe('completing an interview', () => {
     const fakes = createFakes('greenfield');
     fakes.store.writeInterview(answeredRecord('sdlc', 'greenfield'));
     writeOutputs(fakes, 'sdlc');
-    fakes.main.set('AGENTS.md', 'Before.');
+    fakes.main.set('CONTRIBUTING.md', 'Before.');
 
     await finishInterview(fakes, 'sdlc', '/work');
 
     expect(fakes.store.readOutputs('sdlc')).toEqual([
       {
-        path: 'AGENTS.md',
-        sha256: sha256('Written.'),
-        baseSha256: sha256('Before.'),
-      },
-      {
         path: 'CONTRIBUTING.md',
         sha256: sha256('Written.'),
-        baseSha256: undefined,
+        baseSha256: sha256('Before.'),
       },
     ]);
   });

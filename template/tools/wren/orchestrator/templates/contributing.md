@@ -33,3 +33,13 @@ Every pull request runs `bun verify`. It also runs:
 Every third-party version lives in the `catalog` in `package.json`.
 
 <dependency updates>
+
+## What an agent may do
+
+<agent autonomy>
+
+<!-- if: migration -->
+## Migration scope
+
+<migration scope>
+<!-- end -->
